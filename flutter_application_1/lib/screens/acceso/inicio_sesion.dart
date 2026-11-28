@@ -2,6 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../colors/colors.dart';
 import '../../utils/validators.dart';
 import 'lista_negocios.dart';
+import '../../database/auth_repository.dart';
+import '../finanzas/finanzas_cuenta.dart' show estado;
+import '../../database/sesion_usuario.dart';
 
 /// Pantalla de inicio de sesión del administrador (dueño del negocio).
 /// Pide correo y contraseña, con opción de mostrar u ocultar la contraseña.
@@ -16,6 +19,7 @@ class _Screen1State extends State<Screen1> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
+  bool _iniciandoSesion = false;
 
   /// Libera los controladores de texto al cerrar la pantalla.
   @override
@@ -28,29 +32,89 @@ class _Screen1State extends State<Screen1> {
   /// Credenciales temporales de prueba.
   /// Pendiente: reemplazarlas por la autenticación real (servidor o servicio
   /// de usuarios); no conviene dejar contraseñas escritas en el código.
-  static const _correoValido = 'julio@gmail.com';
-  static const _passwordValida = 'uttlaxcala';
+
 
   /// Valida el correo y la contraseña. Si son correctos, abre la lista de
   /// negocios; si no, muestra un aviso sin decir cuál de los dos falló.
-  void _login() {
-    final email = _emailController.text.trim().toLowerCase();
-    final password = _passwordController.text;
+  
+Future<void> _login() async {
+  if (_iniciandoSesion) return;
 
-    if (email.isEmpty || password.isEmpty) {
-      _mostrarAviso('Escribe tu correo y tu contraseña');
-      return;
-    }
-    if (email != _correoValido || password != _passwordValida) {
+  final email = _emailController.text.trim().toLowerCase();
+  final password = _passwordController.text;
+
+  if (email.isEmpty || password.isEmpty) {
+    _mostrarAviso('Escribe tu correo y tu contraseña');
+    return;
+  }
+
+  FocusScope.of(context).unfocus();
+
+  setState(() {
+    _iniciandoSesion = true;
+  });
+
+  try {
+    final usuario = await AuthRepository().iniciarSesion(
+      correo: email,
+      password: password,
+    );
+
+    if (!mounted) return;
+
+    if (usuario == null) {
       _mostrarAviso('Correo o contraseña incorrectos');
       return;
     }
 
+    final usuarioId = usuario['usuario_id'] as int;
+    final nombre = usuario['usuario_nombre']?.toString() ?? '';
+    final apellido =
+        usuario['usuario_apellido_paterno']?.toString() ?? '';
+    final apellidoMaterno =
+        usuario['usuario_apellido_materno']?.toString() ?? '';
+
+    final nombreCompleto = [
+      nombre,
+      apellido,
+      apellidoMaterno,
+    ].where((dato) => dato.isNotEmpty).join(' ');
+
+    final rol = usuario['usuario_rol']?.toString() ??
+        (usuario['rol_id'] == 1 ? 'administrador' : 'empleado');
+
+    SesionUsuario.iniciar(
+      id: usuarioId,
+      nombreUsuario: nombreCompleto,
+      correoUsuario: email,
+      rolUsuario: rol,
+      idNegocio: usuario['negocio_id'] as int?,
+    );
+
+    estado.guardarPerfil(
+      nombreCompleto,
+      email,
+      estado.telefono,
+      rol,
+    );
+
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(builder: (_) => const Screen4()),
+      MaterialPageRoute(
+        builder: (_) => Screen4(usuarioId: usuarioId),
+      ),
     );
+  } catch (e) {
+    if (!mounted) return;
+    _mostrarAviso('No se pudo iniciar sesión. Inténtalo nuevamente.');
+  } finally {
+    if (mounted) {
+      setState(() {
+        _iniciandoSesion = false;
+      });
+    }
   }
+}
 
   /// Muestra un mensaje breve en la parte inferior de la pantalla.
   void _mostrarAviso(String mensaje) {
@@ -209,11 +273,13 @@ class _Screen1State extends State<Screen1> {
                       borderRadius: BorderRadius.circular(33),
                     ),
                   ),
-                  onPressed: _login,
-                  child: const Text(
-                    'Iniciar sesión',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                  ),
+                  onPressed: _iniciandoSesion ? null : _login,
+              child: _iniciandoSesion
+                  ? const CircularProgressIndicator(color: Colors.white)
+                  : const Text(
+                      'Iniciar sesión',
+                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                    ),
                 ),
               ),
 

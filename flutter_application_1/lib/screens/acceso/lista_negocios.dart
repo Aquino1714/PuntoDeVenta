@@ -9,13 +9,19 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../widgets/sheet_handle.dart';
 
+
+
 class Screen4 extends StatefulWidget {
-  const Screen4({super.key});
+  final int usuarioId;
+
+  const Screen4({
+    super.key,
+    required this.usuarioId,
+  });
 
   @override
   State<Screen4> createState() => _Screen4State();
 }
-
 class _Screen4State extends State<Screen4> {
 
   final _searchController = TextEditingController();
@@ -23,6 +29,7 @@ class _Screen4State extends State<Screen4> {
   // Listas de negocios registrados. Mientras estén vacías se muestra el mensaje.
   // TODO: reemplazar por los datos reales (base de datos / API).
   final List<_Business> _negociosActivos = [];
+  
   final List<_Business> _negociosInactivos = [];
 
   // true = muestra negocios activos, false = muestra inactivos

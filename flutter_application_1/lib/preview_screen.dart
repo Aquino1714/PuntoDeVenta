@@ -73,8 +73,11 @@ class PreviewScreen extends StatelessWidget {
         _Item('Login administrador', () => _abrir(context, const Screen1())),
         _Item('Login empleado', () => _abrir(context, const Screen2())),
         _Item('Crear cuenta', () => _abrir(context, const Screen3())),
-        _Item('Lista de negocios', () => _abrir(context, const Screen4())),
-      ],
+       _Item(
+        'Lista de negocios',
+        () => _abrir(context, const Screen4(usuarioId: 1)),
+      ),
+            ],
       'Negocio': [
         _Item('Inicio del negocio', () => _abrir(context, const Screen5())),
         _Item('Ventas', () => _abrir(context, const VentasScreen())),

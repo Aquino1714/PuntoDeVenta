@@ -9,7 +9,7 @@ import '../screens/negocio/ventas.dart' show VentasScreen;
 import '../screens/inventario/inventario.dart' show InventarioScreen;
 import '../screens/clientes/clientes_screen.dart' show ClientesScreen;
 import '../screens/negocio/screen5.dart' show Screen5;
-
+import '../database/sesion_usuario.dart';
 /// Nombre del negocio abierto actualmente. Se guarda al entrar a un negocio
 /// (ver lista_negocios.dart) para que las pantallas abiertas desde la barra
 /// sigan mostrando el mismo nombre.
@@ -128,8 +128,23 @@ class BottomNavBar extends StatefulWidget {
       label: 'Ver lista de negocios',
       icon: Icons.home_rounded,
       onTap: (context) {
-        Navigator.push(context, sinAnimacion(const Screen4()));
-      },
+  final usuarioId = SesionUsuario.usuarioId;
+
+  if (usuarioId == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Debes iniciar sesión primero'),
+      ),
+    );
+    return;
+  }
+
+  Navigator.push(
+    context,
+    sinAnimacion(Screen4(usuarioId: usuarioId)),
+  );
+},
+     
     ),
   ];
 

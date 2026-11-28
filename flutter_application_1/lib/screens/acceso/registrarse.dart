@@ -1,15 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+
 import '../../colors/colors.dart';
 import '../../utils/validators.dart';
 import '../finanzas/finanzas_cuenta.dart' show estado;
 import 'lista_negocios.dart';
+import '../../database/auth_repository.dart';
+import '../../database/sesion_usuario.dart';
 
-/// Pantalla para crear la cuenta de administrador: nombre, apellidos,
-/// correo y contraseña con confirmación.
-///
-/// Cada campo se valida al escribir (el error aparece debajo del campo) y
-/// al final, si todo es correcto, crea la cuenta y abre la lista de negocios.
+/// Pantalla para crear la cuenta de administrador.
 class Screen3 extends StatefulWidget {
   const Screen3({super.key});
 
@@ -18,10 +17,9 @@ class Screen3 extends StatefulWidget {
 }
 
 class _Screen3State extends State<Screen3> {
-  final _formKey = GlobalKey<FormState>();
+  bool _guardando = false;
 
-  /// Llave del campo "Confirmar contraseña" para volver a validarlo cuando
-  /// cambia la contraseña de arriba.
+  final _formKey = GlobalKey<FormState>();
   final _confirmKey = GlobalKey<FormFieldState<String>>();
 
   final _nameController = TextEditingController();
@@ -34,7 +32,6 @@ class _Screen3State extends State<Screen3> {
   bool _obscurePassword = true;
   bool _obscureConfirm = true;
 
-  /// Libera los controladores de texto al cerrar la pantalla.
   @override
   void dispose() {
     _nameController.dispose();
@@ -46,56 +43,143 @@ class _Screen3State extends State<Screen3> {
     super.dispose();
   }
 
-  // ---------------------------------------------------------------------
   // Validaciones
-  // ---------------------------------------------------------------------
 
-  /// Solo letras, espacios, punto, apóstrofo y guion (se aplica al escribir
-  /// y al pegar texto).
   static final _soloLetrasFormatter = FilteringTextInputFormatter.allow(
     RegExp(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ\s.'-]"),
   );
 
-  /// Valida un nombre o apellido: obligatorio (salvo que [obligatorio] sea
-  /// false), con al menos 2 letras.
   String? _validarNombre(
     String? v, {
     required String campo,
     bool obligatorio = true,
   }) {
     final texto = (v ?? '').trim();
-    if (texto.isEmpty) return obligatorio ? 'Escribe $campo' : null;
+
+    if (texto.isEmpty) {
+      return obligatorio ? 'Escribe $campo' : null;
+    }
+
     final letras = texto.replaceAll(RegExp(r'[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]'), '');
-    if (letras.length < 2) return 'Escribe al menos 2 letras';
+
+    if (letras.length < 2) {
+      return 'Escribe al menos 2 letras';
+    }
+
     return null;
   }
 
-  /// Contraseña: mínimo 8 caracteres, con al menos una letra y un número.
   String? _validarPassword(String? v) {
     final p = v ?? '';
+
     if (p.isEmpty) return 'Crea una contraseña';
-    if (p.length < 8) return 'Mínimo 8 caracteres (${p.length}/8)';
-    if (!RegExp(r'[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]').hasMatch(p)) {
-      return 'Incluye al menos una letra';
+
+    if (p.length < 10) {
+      return 'Mínimo 10 caracteres (${p.length}/10)';
     }
-    if (!RegExp(r'\d').hasMatch(p)) return 'Incluye al menos un número';
+
+    if (p.length > 64) return 'Máximo 64 caracteres';
+
+    if (RegExp(r'\s').hasMatch(p)) {
+      return 'No se permiten espacios';
+    }
+
+    if (!RegExp(r'[A-ZÁÉÍÓÚÜÑ]').hasMatch(p)) {
+      return 'Incluye al menos una mayúscula';
+    }
+
+    if (!RegExp(r'[a-záéíóúüñ]').hasMatch(p)) {
+      return 'Incluye al menos una minúscula';
+    }
+
+    if (!RegExp(r'[0-9]').hasMatch(p)) {
+      return 'Incluye al menos un número';
+    }
+
+    if (!RegExp(r'[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9\s]').hasMatch(p)) {
+      return 'Incluye al menos un carácter especial';
+    }
+
+    final minuscula = p.toLowerCase();
+
+    const prohibidas = [
+      'password',
+      'password123',
+      'admin123',
+      'qwerty',
+      'qwerty123',
+      '123456',
+      '12345678',
+      '123456789',
+      'abcdef',
+      'abc123',
+      'iloveyou',
+      'welcome',
+    ];
+
+    if (prohibidas.contains(minuscula)) {
+      return 'Esta contraseña es demasiado común';
+    }
+
+    if (RegExp(r'(.)\1{3,}').hasMatch(minuscula)) {
+      return 'Evita repetir el mismo carácter 4 veces';
+    }
+
+    const secuencias = [
+      '0123456789',
+      '9876543210',
+      'abcdefghijklmnopqrstuvwxyz',
+      'zyxwvutsrqponmlkjihgfedcba',
+      'qwertyuiop',
+      'poiuytrewq',
+      'asdfghjkl',
+      'lkjhgfdsa',
+      'zxcvbnm',
+      'mnbvcxz',
+    ];
+
+    for (final secuencia in secuencias) {
+      for (int i = 0; i <= secuencia.length - 4; i++) {
+        final fragmento = secuencia.substring(i, i + 4);
+
+        if (minuscula.contains(fragmento)) {
+          return 'Evita utilizar secuencias fáciles de adivinar';
+        }
+      }
+    }
+
+    final correo = _emailController.text.trim().toLowerCase();
+    final nombre = _nameController.text.trim().toLowerCase();
+    final usuarioCorreo = correo.split('@').first;
+
+    if (nombre.length >= 3 && minuscula.contains(nombre)) {
+      return 'No utilices tu nombre en la contraseña';
+    }
+
+    if (usuarioCorreo.length >= 4 && minuscula.contains(usuarioCorreo)) {
+      return 'No utilices tu correo en la contraseña';
+    }
+
     return null;
   }
 
-  /// Confirmación: obligatoria y debe ser igual a la contraseña.
-  String? _validarConfirmacion(String? v) {
-    if (v == null || v.isEmpty) return 'Confirma tu contraseña';
-    if (v != _passwordController.text) return 'Las contraseñas no coinciden';
+  String? _validarConfirmacion(String? valor) {
+    if (valor == null || valor.isEmpty) {
+      return 'Confirma tu contraseña';
+    }
+
+    if (valor != _passwordController.text) {
+      return 'Las contraseñas no coinciden';
+    }
+
     return null;
   }
 
-  // ---------------------------------------------------------------------
   // Crear cuenta
-  // ---------------------------------------------------------------------
 
-  /// Valida todos los campos. Si hay errores, avisa y se detiene; si todo
-  /// está bien, crea la cuenta y abre la lista de negocios.
-  void _createAccount() {
+  Future<void> _createAccount() async {
+    if (_guardando) return;
+
     FocusScope.of(context).unfocus();
 
     if (!_formKey.currentState!.validate()) {
@@ -107,31 +191,83 @@ class _Screen3State extends State<Screen3> {
       return;
     }
 
+    setState(() {
+      _guardando = true;
+    });
+
     final name = _nameController.text.trim();
     final lastName = _lastNameController.text.trim();
     final motherLastName = _motherLastNameController.text.trim();
     final email = _emailController.text.trim().toLowerCase();
+    final password = _passwordController.text;
 
-    // TODO: crear la cuenta de verdad (servidor / servicio de usuarios) y
-    // guardar la contraseña de forma segura (nunca en texto plano). Por
-    // ahora solo se actualiza el perfil que se muestra en "Mi cuenta".
-    final nombreCompleto =
-        [name, lastName, motherLastName].where((e) => e.isNotEmpty).join(' ');
-    estado.guardarPerfil(nombreCompleto, email, estado.telefono, estado.rol);
+    try {
+      // Registrar administrador en SQLite con contraseña protegida.
+      final usuarioId = await AuthRepository().registrarAdministrador(
+        nombre: name,
+        apellidoPaterno: lastName,
+        apellidoMaterno: motherLastName,
+        correo: email,
+        password: password,
+      );
 
-    // Se toma el messenger antes de navegar para que el aviso se vea en la
-    // pantalla siguiente.
-    final messenger = ScaffoldMessenger.of(context);
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (_) => const Screen4()),
-    );
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
+      if (!mounted) return;
+
+      final nombreCompleto = [
+        name,
+        lastName,
+        motherLastName,
+      ].where((e) => e.isNotEmpty).join(' ');
+
+      // Iniciar sesión automáticamente.
+      SesionUsuario.iniciar(
+        id: usuarioId,
+        nombreUsuario: nombreCompleto,
+        correoUsuario: email,
+        rolUsuario: 'administrador',
+      );
+
+      // Actualizar el perfil de la aplicación.
+      estado.guardarPerfil(
+        nombreCompleto,
+        email,
+        estado.telefono,
+        'administrador',
+      );
+
+      // Abrir la lista de negocios del administrador.
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => Screen4(usuarioId: usuarioId)),
+      );
+
+      ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Cuenta creada correctamente')),
       );
+    } catch (e) {
+      final error = e.toString();
+
+      final mensaje =
+          error.contains('UNIQUE') || error.contains('ya está registrado')
+          ? 'Este correo electrónico ya está registrado'
+          : 'No se pudo crear la cuenta. Inténtalo nuevamente.';
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(mensaje)));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _guardando = false;
+        });
+      }
+    }
   }
+
+  // ---------------------------------------------------------------------
+  // Interfaz
+  // ---------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
@@ -240,8 +376,6 @@ class _Screen3State extends State<Screen3> {
 
                 const SizedBox(height: 16),
 
-                // El apellido materno es opcional (igual que en el registro
-                // de clientes): si se escribe, se valida.
                 const _FieldLabel('Apellido Materno'),
                 const SizedBox(height: 8),
                 _RoundedTextField(
@@ -279,6 +413,7 @@ class _Screen3State extends State<Screen3> {
 
                 const _FieldLabel('Crear contraseña'),
                 const SizedBox(height: 8),
+
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -287,14 +422,13 @@ class _Screen3State extends State<Screen3> {
                         controller: _passwordController,
                         obscureText: _obscurePassword,
                         textInputAction: TextInputAction.next,
-                        helperText: 'Mínimo 8 caracteres, con letras y números',
+
+                        helperText: 'Mínimo 10 caracteres: mayúscula, minúscula, número y símbolo',
                         inputFormatters: [
                           ...V.noSpaces,
                           LengthLimitingTextInputFormatter(64),
                         ],
                         validator: _validarPassword,
-                        // Si ya hay algo en "Confirmar", lo revalida para
-                        // que el aviso de coincidencia esté al día.
                         onChanged: (_) {
                           if (_confirmController.text.isNotEmpty) {
                             _confirmKey.currentState?.validate();
@@ -305,8 +439,11 @@ class _Screen3State extends State<Screen3> {
                     const SizedBox(width: 8),
                     _EyeButton(
                       obscured: _obscurePassword,
-                      onTap: () =>
-                          setState(() => _obscurePassword = !_obscurePassword),
+                      onTap: () {
+                        setState(() {
+                          _obscurePassword = !_obscurePassword;
+                        });
+                      },
                     ),
                   ],
                 ),
@@ -315,6 +452,7 @@ class _Screen3State extends State<Screen3> {
 
                 const _FieldLabel('Confirmar contraseña'),
                 const SizedBox(height: 8),
+
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -335,8 +473,11 @@ class _Screen3State extends State<Screen3> {
                     const SizedBox(width: 8),
                     _EyeButton(
                       obscured: _obscureConfirm,
-                      onTap: () =>
-                          setState(() => _obscureConfirm = !_obscureConfirm),
+                      onTap: () {
+                        setState(() {
+                          _obscureConfirm = !_obscureConfirm;
+                        });
+                      },
                     ),
                   ],
                 ),
@@ -344,6 +485,7 @@ class _Screen3State extends State<Screen3> {
                 const SizedBox(height: 20),
 
                 Container(height: 3, color: AppColors.primary),
+
                 const SizedBox(height: 24),
 
                 SizedBox(
@@ -352,16 +494,24 @@ class _Screen3State extends State<Screen3> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,
+                      disabledBackgroundColor: AppColors.primary.withValues(
+                        alpha: 0.6,
+                      ),
                       elevation: 0,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(33),
                       ),
                     ),
-                    onPressed: _createAccount,
-                    child: const Text(
-                      'Crear cuenta',
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                    ),
+                    onPressed: _guardando ? null : _createAccount,
+                    child: _guardando
+                        ? const CircularProgressIndicator(color: Colors.white)
+                        : const Text(
+                            'Crear cuenta',
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                   ),
                 ),
 
@@ -375,9 +525,10 @@ class _Screen3State extends State<Screen3> {
   }
 }
 
-/// Etiqueta en negritas que se coloca arriba de cada campo de texto.
+/// Etiqueta de cada campo.
 class _FieldLabel extends StatelessWidget {
   final String text;
+
   const _FieldLabel(this.text);
 
   @override
@@ -393,7 +544,7 @@ class _FieldLabel extends StatelessWidget {
   }
 }
 
-/// Botón circular con ícono de ojo para mostrar u ocultar la contraseña.
+/// Botón para mostrar u ocultar contraseñas.
 class _EyeButton extends StatelessWidget {
   final bool obscured;
   final VoidCallback onTap;
@@ -414,7 +565,9 @@ class _EyeButton extends StatelessWidget {
           width: 58,
           height: 58,
           child: Icon(
-            obscured ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+            obscured
+                ? Icons.visibility_off_outlined
+                : Icons.visibility_outlined,
             color: AppColors.primary,
             size: 30,
           ),
@@ -424,8 +577,7 @@ class _EyeButton extends StatelessWidget {
   }
 }
 
-/// Campo de texto con borde vino y esquinas muy redondeadas. Valida al
-/// interactuar y muestra el error en rojo debajo del campo.
+/// Campo de texto personalizado.
 class _RoundedTextField extends StatelessWidget {
   final TextEditingController controller;
   final bool obscureText;
@@ -459,7 +611,9 @@ class _RoundedTextField extends StatelessWidget {
       borderRadius: BorderRadius.all(Radius.circular(33)),
       borderSide: BorderSide(color: AppColors.primary, width: 3),
     );
+
     final errorColor = Colors.red.shade700;
+
     final errorBorder = OutlineInputBorder(
       borderRadius: const BorderRadius.all(Radius.circular(33)),
       borderSide: BorderSide(color: errorColor, width: 3),

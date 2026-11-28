@@ -2,12 +2,16 @@ import 'package:material_ui/material_ui.dart';
 import 'colors/colors.dart';
 import 'data/data.dart';
 import 'screens/acceso/home_screen.dart';
+import 'database/database_helper.dart';
 
 /// Punto de entrada de la app: carga los datos guardados en el dispositivo
 /// y arranca Flutter con [MyApp].
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  await abrirBaseDeDatos();
   await store.load();
+
   runApp(const MyApp());
 }
 
