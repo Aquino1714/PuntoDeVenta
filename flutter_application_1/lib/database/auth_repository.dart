@@ -24,17 +24,14 @@ class AuthRepository {
       throw ArgumentError('Todos los campos obligatorios deben completarse');
     }
 
-    // Proteger la contraseña antes de almacenarla.
     final passwordHash = PasswordHasher.hashPassword(password);
     final db = await abrirBaseDeDatos();
 
     return db.transaction((txn) async {
-      // Detectar las columnas disponibles.
       final resultado = await txn.rawQuery('PRAGMA table_info(usuarios)');
 
       final columnas = resultado.map((fila) => fila['name'] as String).toSet();
 
-      // Evitar registros con correos duplicados.
       final correoExistente = await txn.rawQuery(
         '''
         SELECT usuario_id
@@ -49,7 +46,6 @@ class AuthRepository {
         throw StateError('El correo electrónico ya está registrado');
       }
 
-      // Verificar que exista el rol administrador.
       final rol = await txn.query(
         'roles',
         columns: ['rol_id'],
@@ -62,7 +58,6 @@ class AuthRepository {
         throw StateError('No existe el rol de administrador');
       }
 
-      // Preparar los datos según las columnas disponibles.
       final datos = <String, Object?>{
         'usuario_correo': correoLimpio,
         'usuario_password': passwordHash,
@@ -103,7 +98,6 @@ class AuthRepository {
         datos['negocio_id'] = null;
       }
 
-      // Insertar administrador.
       return txn.insert(
         'usuarios',
         datos,
@@ -138,7 +132,6 @@ class AuthRepository {
 
     final usuario = resultado.first;
 
-    // Verificar que la cuenta esté activa.
     if (usuario['usuario_activo'] != null && usuario['usuario_activo'] != 1) {
       return null;
     }
@@ -151,5 +144,172 @@ class AuthRepository {
     }
 
     return usuario;
+  }
+
+  /// Actualiza los datos personales del usuario autenticado.
+  Future<void> actualizarPerfil({
+    required int usuarioId,
+    required String nombreCompleto,
+    required String correo,
+    required String telefono,
+  }) async {
+    final nombreLimpio = nombreCompleto.trim();
+    final correoLimpio = correo.trim().toLowerCase();
+    final telefonoLimpio = telefono.trim();
+
+    if (nombreLimpio.isEmpty) {
+      throw ArgumentError('El nombre es obligatorio.');
+    }
+
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(correoLimpio)) {
+      throw ArgumentError('Ingresa un correo electrónico válido.');
+    }
+
+    // Separar el nombre completo.
+    final partesNombre = nombreLimpio.split(RegExp(r'\s+'));
+
+    final nombre = partesNombre.first;
+
+    final apellido = partesNombre.length > 1
+        ? partesNombre.skip(1).join(' ')
+        : '';
+
+    final db = await abrirBaseDeDatos();
+
+    await db.transaction((txn) async {
+      final usuario = await txn.query(
+        'usuarios',
+        columns: ['usuario_id'],
+        where: 'usuario_id = ?',
+        whereArgs: [usuarioId],
+        limit: 1,
+      );
+
+      if (usuario.isEmpty) {
+        throw StateError('No se encontró el usuario.');
+      }
+
+      // Comprobar que el correo no pertenezca a otro usuario.
+      final correoExistente = await txn.rawQuery(
+        '''
+        SELECT usuario_id
+        FROM usuarios
+        WHERE LOWER(TRIM(usuario_correo)) = ?
+          AND usuario_id != ?
+        LIMIT 1
+        ''',
+        [correoLimpio, usuarioId],
+      );
+
+      if (correoExistente.isNotEmpty) {
+        throw StateError('Ese correo ya está registrado por otro usuario.');
+      }
+
+      // Detectar las columnas disponibles en la base de datos.
+      final columnasResultado = await txn.rawQuery(
+        'PRAGMA table_info(usuarios)',
+      );
+
+      final columnas = columnasResultado
+          .map((fila) => fila['name'] as String)
+          .toSet();
+
+      // Preparar los datos que se actualizarán.
+      final datosActualizar = <String, Object?>{'usuario_correo': correoLimpio};
+
+      if (columnas.contains('usuario_telefono')) {
+        datosActualizar['usuario_telefono'] = telefonoLimpio.isEmpty
+            ? null
+            : telefonoLimpio;
+      }
+
+      if (columnas.contains('usuario_nombre')) {
+        datosActualizar['usuario_nombre'] = nombre;
+      }
+
+      // Mantener sincronizadas las columnas de apellidos.
+      if (columnas.contains('usuario_apellido')) {
+        datosActualizar['usuario_apellido'] = apellido;
+      }
+
+      if (columnas.contains('usuario_apellido_paterno')) {
+        datosActualizar['usuario_apellido_paterno'] = apellido;
+      }
+
+      // El apellido completo ya se guarda en el campo anterior.
+      if (columnas.contains('usuario_apellido_materno')) {
+        datosActualizar['usuario_apellido_materno'] = null;
+      }
+
+      final filasActualizadas = await txn.update(
+        'usuarios',
+        datosActualizar,
+        where: 'usuario_id = ?',
+        whereArgs: [usuarioId],
+      );
+
+      if (filasActualizadas == 0) {
+        throw StateError('No se pudo actualizar el perfil.');
+      }
+    });
+  }
+
+  /// Verifica la contraseña actual y guarda la nueva contraseña protegida.
+  Future<void> cambiarPassword({
+    required int usuarioId,
+    required String passwordActual,
+    required String passwordNueva,
+  }) async {
+    if (passwordActual.isEmpty || passwordNueva.isEmpty) {
+      throw ArgumentError('Completa todos los campos de contraseña.');
+    }
+
+    if (passwordNueva.length < 8) {
+      throw ArgumentError(
+        'La nueva contraseña debe tener al menos 8 caracteres.',
+      );
+    }
+
+    if (passwordActual == passwordNueva) {
+      throw ArgumentError(
+        'La nueva contraseña debe ser diferente a la actual.',
+      );
+    }
+
+    final db = await abrirBaseDeDatos();
+
+    await db.transaction((txn) async {
+      final resultado = await txn.query(
+        'usuarios',
+        columns: ['usuario_password'],
+        where: 'usuario_id = ?',
+        whereArgs: [usuarioId],
+        limit: 1,
+      );
+
+      if (resultado.isEmpty) {
+        throw StateError('No se encontró el usuario.');
+      }
+
+      final passwordGuardada = resultado.first['usuario_password'] as String?;
+
+      if (passwordGuardada == null ||
+          !PasswordHasher.verifyPassword(passwordActual, passwordGuardada)) {
+        throw StateError('La contraseña actual es incorrecta.');
+      }
+
+      final nuevoHash = PasswordHasher.hashPassword(passwordNueva);
+
+      final filas = await txn.update(
+        'usuarios',
+        {'usuario_password': nuevoHash},
+        where: 'usuario_id = ?',
+        whereArgs: [usuarioId],
+      );
+
+      if (filas == 0) {
+        throw StateError('No se pudo actualizar la contraseña.');
+      }
+    });
   }
 }

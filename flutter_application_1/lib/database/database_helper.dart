@@ -1,4 +1,3 @@
-
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -18,15 +17,13 @@ Future<Database> abrirBaseDeDatos() async {
 
   return openDatabase(
     ruta,
-    version: 5,
+    version: 7,
 
     onConfigure: (db) async {
       await db.execute('PRAGMA foreign_keys = ON');
     },
 
-    
     // CREACIÓN DE BASE DE DATOS NUEVA
-  
     onCreate: (db, version) async {
       // 1. Roles
       await db.execute('''
@@ -81,11 +78,12 @@ Future<Database> abrirBaseDeDatos() async {
           usuario_nombre_usuario TEXT,
           usuario_apellido_materno TEXT,
           negocio_id INTEGER,
+          usuario_telefono TEXT,
           FOREIGN KEY (rol_id) REFERENCES roles(rol_id),
           FOREIGN KEY (negocio_id) REFERENCES negocios(negocio_id)
         )
       ''');
-            await db.execute('''
+      await db.execute('''
         CREATE UNIQUE INDEX idx_usuarios_correo_normalizado
         ON usuarios(LOWER(TRIM(usuario_correo)))
       ''');
@@ -422,9 +420,7 @@ Future<Database> abrirBaseDeDatos() async {
       ''');
     },
 
-   
     // MIGRACIÓN DE VERSIONES ANTERIORES A VERSIÓN 4
-  
     onUpgrade: (db, oldVersion, newVersion) async {
       if (oldVersion < 4) {
         // Crear roles si no existen.
@@ -437,34 +433,21 @@ Future<Database> abrirBaseDeDatos() async {
         ''');
 
         // Mantener los identificadores de roles existentes.
-        await db.insert(
-          'roles',
-          {
-            'rol_id': 1,
-            'rol_nombre': 'admin',
-            'rol_descripcion': 'Administrador del sistema',
-          },
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
+        await db.insert('roles', {
+          'rol_id': 1,
+          'rol_nombre': 'admin',
+          'rol_descripcion': 'Administrador del sistema',
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
 
-        await db.insert(
-          'roles',
-          {
-            'rol_id': 2,
-            'rol_nombre': 'empleado',
-            'rol_descripcion': 'Empleado del negocio',
-          },
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
+        await db.insert('roles', {
+          'rol_id': 2,
+          'rol_nombre': 'empleado',
+          'rol_descripcion': 'Empleado del negocio',
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
 
         // Obtener columnas actuales sin asumir que todas existen.
-        Future<bool> existeColumna(
-          String tabla,
-          String columna,
-        ) async {
-          final columnas = await db.rawQuery(
-            'PRAGMA table_info($tabla)',
-          );
+        Future<bool> existeColumna(String tabla, String columna) async {
+          final columnas = await db.rawQuery('PRAGMA table_info($tabla)');
 
           return columnas.any(
             (columnaActual) => columnaActual['name'] == columna,
@@ -485,10 +468,7 @@ Future<Database> abrirBaseDeDatos() async {
             ADD COLUMN usuario_apellido TEXT
           ''');
 
-          if (await existeColumna(
-            'usuarios',
-            'usuario_apellido_paterno',
-          )) {
+          if (await existeColumna('usuarios', 'usuario_apellido_paterno')) {
             await db.execute('''
               UPDATE usuarios
               SET usuario_apellido = usuario_apellido_paterno
@@ -496,20 +476,14 @@ Future<Database> abrirBaseDeDatos() async {
           }
         }
 
-        if (!await existeColumna(
-          'usuarios',
-          'usuario_nombre_usuario',
-        )) {
+        if (!await existeColumna('usuarios', 'usuario_nombre_usuario')) {
           await db.execute('''
             ALTER TABLE usuarios
             ADD COLUMN usuario_nombre_usuario TEXT
           ''');
         }
 
-        if (!await existeColumna(
-          'usuarios',
-          'usuario_apellido_materno',
-        )) {
+        if (!await existeColumna('usuarios', 'usuario_apellido_materno')) {
           await db.execute('''
             ALTER TABLE usuarios
             ADD COLUMN usuario_apellido_materno TEXT
@@ -544,10 +518,7 @@ Future<Database> abrirBaseDeDatos() async {
         }
 
         // Completar columnas de negocios.
-        if (!await existeColumna(
-          'negocios',
-          'negocio_propietario_id',
-        )) {
+        if (!await existeColumna('negocios', 'negocio_propietario_id')) {
           await db.execute('''
             ALTER TABLE negocios
             ADD COLUMN negocio_propietario_id INTEGER
@@ -580,12 +551,27 @@ Future<Database> abrirBaseDeDatos() async {
           )
         ''');
       }
-            if (oldVersion < 5) {
+      if (oldVersion < 5) {
         await db.execute('''
-          CREATE UNIQUE INDEX IF NOT EXISTS
-          idx_usuarios_correo_normalizado
-          ON usuarios(LOWER(TRIM(usuario_correo)))
-        ''');
+    CREATE UNIQUE INDEX IF NOT EXISTS
+    idx_usuarios_correo_normalizado
+    ON usuarios(LOWER(TRIM(usuario_correo)))
+  ''');
+      }
+
+      if (oldVersion < 7) {
+        final columnas = await db.rawQuery('PRAGMA table_info(usuarios)');
+
+        final existeTelefono = columnas.any(
+          (columna) => columna['name'] == 'usuario_telefono',
+        );
+
+        if (!existeTelefono) {
+          await db.execute('''
+      ALTER TABLE usuarios
+      ADD COLUMN usuario_telefono TEXT
+    ''');
+        }
       }
     },
   );

@@ -1,41 +1,154 @@
 import 'dart:async';
 import 'dart:io';
-import '../../colors/colors.dart';
-import '../negocio/screen5.dart';
-import '../../widgets/barra_navegacion.dart' show nombreNegocioActual;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../colors/colors.dart';
+import '../../database/business_repository.dart';
+import '../../database/sesion_usuario.dart';
+import '../../widgets/barra_navegacion.dart' show nombreNegocioActual;
 import '../../widgets/sheet_handle.dart';
+import '../negocio/screen5.dart';
 
+// ============================================================
+// VALIDACIONES DE NEGOCIO
+// ============================================================
 
+String? validarNombreNegocio(String valor) {
+  final nombre = valor.trim();
+
+  if (nombre.isEmpty) return 'El nombre comercial es obligatorio.';
+  if (nombre.length < 2) return 'Escribe al menos 2 caracteres.';
+  if (nombre.length > 80) return 'Máximo 80 caracteres.';
+
+  if (!RegExp(
+    r"^[\p{L}\p{M}0-9][\p{L}\p{M}0-9 .,'&()\-]*$",
+    unicode: true,
+  ).hasMatch(nombre)) {
+    return 'El nombre contiene caracteres no permitidos.';
+  }
+
+  return null;
+}
+
+String? validarTelefonoNegocio(String valor) {
+  final telefono = valor.trim();
+
+  if (telefono.isEmpty) return null;
+
+  if (!RegExp(r'^\d{10}$').hasMatch(telefono)) {
+    return 'El teléfono debe contener exactamente 10 dígitos.';
+  }
+
+  return null;
+}
+
+String? validarCorreoNegocio(String valor) {
+  final correo = valor.trim();
+
+  if (correo.isEmpty) return null;
+  if (correo.length > 254) return 'El correo es demasiado largo.';
+
+  final regex = RegExp(
+    r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$",
+  );
+
+  if (!regex.hasMatch(correo)) {
+    return 'Escribe un correo electrónico válido.';
+  }
+
+  return null;
+}
+
+String? validarRfcNegocio(String valor) {
+  final rfc = valor.trim().toUpperCase();
+
+  if (rfc.isEmpty) return null;
+
+  final regex = RegExp(r'^(?:[A-ZÑ&]{3}|[A-ZÑ&]{4})\d{6}[A-Z0-9]{3}$');
+
+  if (!regex.hasMatch(rfc)) {
+    return 'RFC inválido. Verifica su estructura y longitud.';
+  }
+
+  final fecha = rfc.substring(rfc.length - 9, rfc.length - 3);
+  final anio = int.parse(fecha.substring(0, 2));
+  final mes = int.parse(fecha.substring(2, 4));
+  final dia = int.parse(fecha.substring(4, 6));
+
+  final fechaValida = DateTime(2000 + anio, mes, dia);
+
+  if (fechaValida.year != 2000 + anio ||
+      fechaValida.month != mes ||
+      fechaValida.day != dia) {
+    return 'La fecha incluida en el RFC no es válida.';
+  }
+
+  return null;
+}
+
+String? validarDireccionNegocio(String valor) {
+  final direccion = valor.trim();
+
+  // La dirección es opcional.
+  if (direccion.isEmpty) return null;
+
+  if (direccion.length < 10) {
+    return 'Escribe una dirección más completa (mínimo 10 caracteres).';
+  }
+
+  if (direccion.length > 150) {
+    return 'La dirección no puede superar 150 caracteres.';
+  }
+
+  if (RegExp(r'[\x00-\x1F\x7F]').hasMatch(direccion)) {
+    return 'La dirección contiene caracteres no permitidos.';
+  }
+
+  // Debe contener letras.
+  if (!RegExp(r'[a-zA-ZáéíóúÁÉÍÓÚñÑ]').hasMatch(direccion)) {
+    return 'La dirección debe contener letras.';
+  }
+
+  // Evita direcciones formadas por palabras demasiado cortas.
+  final palabras = direccion
+      .toLowerCase()
+      .split(RegExp(r'\s+'))
+      .where((palabra) => palabra.isNotEmpty)
+      .toList();
+
+  if (palabras.every((palabra) => palabra.length <= 2)) {
+    return 'Escribe una dirección más descriptiva.';
+  }
+
+  return null;
+}
+
+// ============================================================
+// PANTALLA PRINCIPAL
+// ============================================================
 
 class Screen4 extends StatefulWidget {
   final int usuarioId;
 
-  const Screen4({
-    super.key,
-    required this.usuarioId,
-  });
+  const Screen4({super.key, required this.usuarioId});
 
   @override
   State<Screen4> createState() => _Screen4State();
 }
+
 class _Screen4State extends State<Screen4> {
+  final TextEditingController _searchController = TextEditingController();
+  final BusinessRepository _businessRepository = BusinessRepository();
 
-  final _searchController = TextEditingController();
-
-  // Listas de negocios registrados. Mientras estén vacías se muestra el mensaje.
-  // TODO: reemplazar por los datos reales (base de datos / API).
   final List<_Business> _negociosActivos = [];
-  
   final List<_Business> _negociosInactivos = [];
 
-  // true = muestra negocios activos, false = muestra inactivos
   bool _mostrarActivos = true;
+  bool _cargando = true;
 
-  // Aviso verde que aparece encima del botón de registrar.
   _Notice? _notice;
   Timer? _noticeTimer;
 
@@ -44,9 +157,18 @@ class _Screen4State extends State<Screen4> {
 
   List<_Business> get _filtered {
     final query = _searchController.text.trim().toLowerCase();
-    final base = _listaActual;
-    if (query.isEmpty) return base;
-    return base.where((n) => n.name.toLowerCase().contains(query)).toList();
+
+    if (query.isEmpty) return _listaActual;
+
+    return _listaActual
+        .where((negocio) => negocio.name.toLowerCase().contains(query))
+        .toList();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _cargarNegocios();
   }
 
   @override
@@ -56,91 +178,174 @@ class _Screen4State extends State<Screen4> {
     super.dispose();
   }
 
-  // ---------- Aviso ----------
+  Future<void> _cargarNegocios() async {
+    if (mounted) setState(() => _cargando = true);
+
+    try {
+      final registros = await _businessRepository.obtenerNegocios(
+        widget.usuarioId,
+      );
+
+      final activos = <_Business>[];
+      final inactivos = <_Business>[];
+
+      for (final registro in registros) {
+        final negocio = _Business.fromDatabase(registro);
+        (negocio.activo ? activos : inactivos).add(negocio);
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _negociosActivos
+          ..clear()
+          ..addAll(activos);
+
+        _negociosInactivos
+          ..clear()
+          ..addAll(inactivos);
+
+        _cargando = false;
+      });
+    } on StateError catch (e) {
+      _showError(e.message);
+    } catch (e) {
+      _showError('Ocurrió un error inesperado al guardar el negocio.');
+    }
+  }
 
   void _showNotice(String name, String message) {
     _noticeTimer?.cancel();
-    setState(() => _notice = _Notice(name: name, message: message));
+
+    setState(() {
+      _notice = _Notice(name: name, message: message);
+    });
+
     _noticeTimer = Timer(const Duration(seconds: 4), _hideNotice);
   }
 
   void _hideNotice() {
     _noticeTimer?.cancel();
-    if (mounted) setState(() => _notice = null);
+
+    if (mounted) {
+      setState(() => _notice = null);
+    }
   }
 
-  // ---------- Registrar / modificar ----------
-
-  /// Abre las dos pestañas del formulario. Si [original] es null registra un
-  /// negocio nuevo; si no, abre las mismas pestañas con sus datos para
-  /// modificarlo.
   Future<void> _openBusinessForm({_Business? original}) async {
-    // Primera pestaña: datos obligatorios
-    final result = await showModalBottomSheet<Map<String, String>>(
+    final requiredData = await showModalBottomSheet<Map<String, String>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _RegisterBusinessSheet(initial: original),
     );
 
-    if (result == null) return; // el usuario cerró la tabla sin continuar
-    if (!mounted) return;
+    if (requiredData == null || !mounted) return;
 
-    // Segunda pestaña: datos opcionales del negocio.
-    // Recibe el estado (activo/inactivo) elegido en la primera.
-    final optional = await showModalBottomSheet<Map<String, String>>(
+    final optionalData = await showModalBottomSheet<Map<String, String>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _OptionalBusinessSheet(
         initial: original,
-        initialActivo: result['activo'] != '0',
+        initialActivo: requiredData['activo'] != '0',
       ),
     );
 
     if (!mounted) return;
 
-    // Si al modificar se cierra la segunda pestaña sin guardar, se conservan
-    // los datos opcionales que ya tenía el negocio.
-    final data = optional != null
-        ? {...result, ...optional}
-        : {...?original?.toMap(), ...result};
+    final data = optionalData != null
+        ? {...requiredData, ...optionalData}
+        : {...?original?.toFormMap(), ...requiredData};
 
-    final negocio = _Business.fromMap(data);
+    final nombre = data['nombre']?.trim() ?? '';
+    final giro = data['giro']?.trim() ?? '';
+    final telefono = data['telefono']?.trim() ?? '';
+    final activo = data['activo'] != '0';
 
-    // TODO: guardar / actualizar el negocio en tu base de datos / API
-    setState(() {
-      final destino = negocio.activo ? _negociosActivos : _negociosInactivos;
+    final telefonoCapturado = telefono
+        .replaceFirst(RegExp(r'^\+52\s*'), '')
+        .replaceAll(RegExp(r'\D'), '');
 
+    final error =
+        validarNombreNegocio(nombre) ??
+        validarTelefonoNegocio(telefonoCapturado) ??
+        validarCorreoNegocio(data['correo'] ?? '') ??
+        validarRfcNegocio(data['rfc'] ?? '') ??
+        validarDireccionNegocio(data['direccion'] ?? '');
+
+    if (error != null) {
+      _showError(error);
+      return;
+    }
+
+    if (original != null && original.esPrincipal && !activo) {
+      _showError(
+        'No puedes desactivar el negocio principal. '
+        'Primero cambia cuál negocio será el principal.',
+      );
+      return;
+    }
+
+    try {
       if (original == null) {
-        destino.add(negocio);
+        await _businessRepository.registrarNegocio(
+          usuarioId: widget.usuarioId,
+          nombre: nombre,
+          giro: giro,
+          telefono: telefono,
+          activo: activo,
+          correo: data['correo'],
+          direccion: data['direccion'],
+          rfc: data['rfc'],
+          logo: data['logo'],
+        );
       } else {
-        final origen =
-            original.activo ? _negociosActivos : _negociosInactivos;
-        final index = origen.indexOf(original);
-        if (negocio.activo == original.activo && index != -1) {
-          origen[index] = negocio; // misma lista: conserva la posición
-        } else {
-          origen.remove(original);
-          destino.add(negocio);
-        }
+        await _businessRepository.actualizarNegocio(
+          negocioId: original.id,
+          usuarioId: widget.usuarioId,
+          nombre: nombre,
+          giro: giro,
+          telefono: telefono,
+          activo: activo,
+          correo: data['correo'],
+          direccion: data['direccion'],
+          rfc: data['rfc'],
+          logo: data['logo'],
+        );
       }
 
-      // Muestra la lista donde quedó el negocio
-      _mostrarActivos = negocio.activo;
-    });
+      await _cargarNegocios();
 
-    _showNotice(
-      negocio.name,
-      original == null ? 'se registró correctamente' : 'se modificó correctamente',
-    );
+      if (!mounted) return;
+
+      setState(() => _mostrarActivos = activo);
+
+      _showNotice(
+        nombre,
+        original == null
+            ? 'se registró correctamente'
+            : 'se modificó correctamente',
+      );
+    } catch (e) {
+      _showError('No se pudo guardar el negocio: $e');
+    }
   }
 
-  // ---------- Abrir un negocio ----------
+  void _showError(String message) {
+    if (!mounted) return;
 
-  /// Abre la pantalla de inicio del negocio (Screen5) con su nombre.
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   void _openBusiness(_Business negocio) {
-    nombreNegocioActual = negocio.name; // lo usa la barra de navegación
+    if (!negocio.activo) return;
+
+    SesionUsuario.seleccionarNegocio(negocio.id);
+    nombreNegocioActual = negocio.name;
+
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -150,9 +355,7 @@ class _Screen4State extends State<Screen4> {
     );
   }
 
-  // ---------- Menú al mantener presionada una tarjeta ----------
-
-  Future<void> _showCardMenu(_Business negocio, Offset position) async {
+  Future<void> _showCardMenu(_Business negocio, Offset globalPosition) async {
     HapticFeedback.mediumImpact();
 
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
@@ -163,7 +366,7 @@ class _Screen4State extends State<Screen4> {
       elevation: 6,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       position: RelativeRect.fromRect(
-        Rect.fromLTWH(position.dx, position.dy, 0, 0),
+        Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 0, 0),
         Offset.zero & overlay.size,
       ),
       items: const [
@@ -178,12 +381,12 @@ class _Screen4State extends State<Screen4> {
           ),
         ),
         PopupMenuItem(
-          value: 'eliminar',
+          value: 'desactivar',
           child: Row(
             children: [
-              Icon(Icons.delete_outline, color: AppColors.primary),
+              Icon(Icons.pause_circle_outline, color: AppColors.primary),
               SizedBox(width: 12),
-              Text('Eliminar', style: TextStyle(fontSize: 18)),
+              Text('Desactivar', style: TextStyle(fontSize: 18)),
             ],
           ),
         ),
@@ -193,29 +396,41 @@ class _Screen4State extends State<Screen4> {
     if (!mounted || action == null) return;
 
     if (action == 'modificar') {
-      _openBusinessForm(original: negocio);
-    } else if (action == 'eliminar') {
-      _confirmDelete(negocio);
+      await _openBusinessForm(original: negocio);
+    } else if (action == 'desactivar') {
+      await _confirmDeactivate(negocio);
     }
   }
 
-  // ---------- Eliminar ----------
+  Future<void> _confirmDeactivate(_Business negocio) async {
+    if (negocio.esPrincipal) {
+      _showError('El negocio principal no se puede desactivar.');
+      return;
+    }
 
-  Future<void> _confirmDelete(_Business negocio) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => _DeleteDialog(name: negocio.name),
+      builder: (_) => _DeactivateDialog(name: negocio.name),
     );
 
     if (confirmed != true || !mounted) return;
 
-    // TODO: eliminar el negocio de tu base de datos / API
-    setState(() {
-      _negociosActivos.remove(negocio);
-      _negociosInactivos.remove(negocio);
-    });
+    try {
+      await _businessRepository.desactivarNegocio(
+        negocioId: negocio.id,
+        usuarioId: widget.usuarioId,
+      );
 
-    _showNotice(negocio.name, 'se eliminó correctamente');
+      await _cargarNegocios();
+
+      if (!mounted) return;
+
+      setState(() => _mostrarActivos = false);
+
+      _showNotice(negocio.name, 'se desactivó correctamente');
+    } catch (e) {
+      _showError('No se pudo desactivar el negocio: $e');
+    }
   }
 
   @override
@@ -224,7 +439,6 @@ class _Screen4State extends State<Screen4> {
 
     return Scaffold(
       backgroundColor: Colors.white,
-      // El teclado se muestra encima para que el botón inferior no se mueva.
       resizeToAvoidBottomInset: false,
       body: SafeArea(
         child: Padding(
@@ -233,8 +447,6 @@ class _Screen4State extends State<Screen4> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const SizedBox(height: 18),
-
-              // ---------- Encabezado ----------
               const Column(
                 children: [
                   Text(
@@ -256,18 +468,12 @@ class _Screen4State extends State<Screen4> {
                   ),
                 ],
               ),
-
               const SizedBox(height: 20),
-
-              // ---------- Buscador ----------
               _SearchField(
                 controller: _searchController,
                 onChanged: (_) => setState(() {}),
               ),
-
               const SizedBox(height: 12),
-
-              // ---------- Selector: negocios activos / inactivos ----------
               Align(
                 alignment: Alignment.centerLeft,
                 child: PopupMenuButton<bool>(
@@ -276,7 +482,9 @@ class _Screen4State extends State<Screen4> {
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
                   ),
-                  onSelected: (value) => setState(() => _mostrarActivos = value),
+                  onSelected: (value) {
+                    setState(() => _mostrarActivos = value);
+                  },
                   itemBuilder: (_) => const [
                     PopupMenuItem(
                       value: true,
@@ -314,15 +522,18 @@ class _Screen4State extends State<Screen4> {
                   ),
                 ),
               ),
-
               const SizedBox(height: 8),
-
-              // ---------- Lista de negocios + aviso flotante ----------
               Expanded(
                 child: Stack(
                   children: [
                     Positioned.fill(
-                      child: negocios.isEmpty
+                      child: _cargando
+                          ? const Center(
+                              child: CircularProgressIndicator(
+                                color: AppColors.primary,
+                              ),
+                            )
+                          : negocios.isEmpty
                           ? Align(
                               alignment: Alignment.topCenter,
                               child: Padding(
@@ -330,8 +541,8 @@ class _Screen4State extends State<Screen4> {
                                 child: Text(
                                   _listaActual.isEmpty
                                       ? (_mostrarActivos
-                                          ? 'No hay ningún negocio registrado'
-                                          : 'No hay ningún negocio inactivo')
+                                            ? 'No hay ningún negocio registrado'
+                                            : 'No hay ningún negocio inactivo')
                                       : 'No se encontraron negocios',
                                   textAlign: TextAlign.center,
                                   style: const TextStyle(
@@ -346,16 +557,18 @@ class _Screen4State extends State<Screen4> {
                               itemCount: negocios.length,
                               separatorBuilder: (_, _) =>
                                   const SizedBox(height: 16),
-                              itemBuilder: (_, i) => _BusinessCard(
-                                business: negocios[i],
-                                onTap: () => _openBusiness(negocios[i]),
-                                onLongPress: (position) =>
-                                    _showCardMenu(negocios[i], position),
-                              ),
+                              itemBuilder: (_, index) {
+                                final negocio = negocios[index];
+
+                                return _BusinessCard(
+                                  business: negocio,
+                                  onTap: () => _openBusiness(negocio),
+                                  onLongPress: (position) =>
+                                      _showCardMenu(negocio, position),
+                                );
+                              },
                             ),
                     ),
-
-                    // Aviso justo encima del botón de registrar
                     Positioned(
                       left: 0,
                       right: 0,
@@ -375,7 +588,9 @@ class _Screen4State extends State<Screen4> {
                         child: _notice == null
                             ? const SizedBox.shrink(key: ValueKey('sin-aviso'))
                             : _NoticeBanner(
-                                key: ValueKey(_notice),
+                                key: ValueKey(
+                                  '${_notice!.name}-${_notice!.message}',
+                                ),
                                 notice: _notice!,
                                 onTap: _hideNotice,
                               ),
@@ -384,10 +599,7 @@ class _Screen4State extends State<Screen4> {
                   ],
                 ),
               ),
-
               const SizedBox(height: 12),
-
-              // ---------- Botón registrar nuevo negocio (fijo abajo) ----------
               SizedBox(
                 height: 66,
                 child: ElevatedButton(
@@ -399,14 +611,13 @@ class _Screen4State extends State<Screen4> {
                       borderRadius: BorderRadius.circular(33),
                     ),
                   ),
-                  onPressed: () => _openBusinessForm(),
+                  onPressed: _cargando ? null : () => _openBusinessForm(),
                   child: const Text(
                     'Registrar nuevo negocio',
                     style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                   ),
                 ),
               ),
-
               const SizedBox(height: 16),
             ],
           ),
@@ -416,9 +627,9 @@ class _Screen4State extends State<Screen4> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Widgets auxiliares
-// ---------------------------------------------------------------------------
+// ============================================================
+// BUSCADOR
+// ============================================================
 
 class _SearchField extends StatelessWidget {
   final TextEditingController controller;
@@ -447,7 +658,6 @@ class _SearchField extends StatelessWidget {
           color: AppColors.primary,
         ),
         contentPadding: EdgeInsets.symmetric(horizontal: 24, vertical: 18),
-        // Mismo ancho a ambos lados para que el texto quede centrado
         prefixIcon: SizedBox(width: 48),
         suffixIcon: Padding(
           padding: EdgeInsets.only(right: 12),
@@ -461,7 +671,10 @@ class _SearchField extends StatelessWidget {
   }
 }
 
-/// Mensaje del aviso verde: "El negocio {name} {message}".
+// ============================================================
+// AVISO DE OPERACIÓN
+// ============================================================
+
 class _Notice {
   final String name;
   final String message;
@@ -507,12 +720,14 @@ class _NoticeBanner extends StatelessWidget {
   }
 }
 
-/// Ventana flotante para confirmar que se quiere eliminar un negocio.
-/// Devuelve true si el usuario confirma.
-class _DeleteDialog extends StatelessWidget {
+// ============================================================
+// DIÁLOGO PARA DESACTIVAR
+// ============================================================
+
+class _DeactivateDialog extends StatelessWidget {
   final String name;
 
-  const _DeleteDialog({required this.name});
+  const _DeactivateDialog({required this.name});
 
   @override
   Widget build(BuildContext context) {
@@ -521,13 +736,13 @@ class _DeleteDialog extends StatelessWidget {
       insetPadding: const EdgeInsets.symmetric(horizontal: 24),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(33)),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+        padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-              'Eliminar negocio',
+              'Desactivar negocio',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 20,
@@ -542,7 +757,7 @@ class _DeleteDialog extends StatelessWidget {
               TextSpan(
                 style: const TextStyle(fontSize: 18, color: Colors.white),
                 children: [
-                  const TextSpan(text: '¿Estás seguro de que quieres eliminar el negocio '),
+                  const TextSpan(text: '¿Quieres desactivar el negocio '),
                   TextSpan(
                     text: name,
                     style: const TextStyle(fontWeight: FontWeight.bold),
@@ -554,7 +769,8 @@ class _DeleteDialog extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             const Text(
-              'Esta acción no se puede deshacer.',
+              'El negocio dejará de aparecer entre los activos. '
+              'Sus datos se conservarán.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 16, color: Colors.white70),
             ),
@@ -599,7 +815,7 @@ class _DeleteDialog extends StatelessWidget {
                       ),
                       onPressed: () => Navigator.pop(context, true),
                       child: const Text(
-                        'Eliminar',
+                        'Desactivar',
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -618,8 +834,10 @@ class _DeleteDialog extends StatelessWidget {
   }
 }
 
-/// Botón que alterna el estado del negocio: "Negocio activo" (relleno blanco)
-/// o "Negocio inactivo" (solo contorno blanco). Se usa en las dos pestañas.
+// ============================================================
+// BOTÓN DE ESTADO
+// ============================================================
+
 class _StatusButton extends StatelessWidget {
   final bool active;
   final VoidCallback onPressed;
@@ -672,12 +890,11 @@ class _StatusButton extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Primera pestaña: datos obligatorios
-// ---------------------------------------------------------------------------
+// ============================================================
+// PRIMER FORMULARIO: DATOS PRINCIPALES
+// ============================================================
 
 class _RegisterBusinessSheet extends StatefulWidget {
-  /// Negocio a modificar. Si es null, se está registrando uno nuevo.
   final _Business? initial;
 
   const _RegisterBusinessSheet({this.initial});
@@ -687,20 +904,23 @@ class _RegisterBusinessSheet extends StatefulWidget {
 }
 
 class _RegisterBusinessSheetState extends State<_RegisterBusinessSheet> {
-  static const List<String> _giros = [
-    'Abarrotes',
-    'Ropa',
-    'Papelería',
-    'Otro',
-  ];
+  static const List<String> _giros = ['Abarrotes', 'Ropa', 'Papelería', 'Otro'];
 
-  late final _nameController =
-      TextEditingController(text: widget.initial?.name);
-  late final _phoneController =
-      TextEditingController(text: widget.initial?.phoneDigits);
-  late String? _giro = widget.initial?.type;
+  late final TextEditingController _nameController = TextEditingController(
+    text: widget.initial?.name,
+  );
+
+  late final TextEditingController _phoneController = TextEditingController(
+    text: widget.initial?.phoneDigits,
+  );
+
+  late String? _giro = widget.initial?.type.isEmpty == true
+      ? null
+      : widget.initial?.type;
+
   late bool _activo = widget.initial?.activo ?? true;
-  bool _showError = false;
+
+  String? _validationMessage;
 
   bool get _isEditing => widget.initial != null;
 
@@ -715,15 +935,17 @@ class _RegisterBusinessSheetState extends State<_RegisterBusinessSheet> {
     final name = _nameController.text.trim();
     final phone = _phoneController.text.trim();
 
-    if (name.isEmpty || _giro == null || phone.length != 10) {
-      setState(() => _showError = true);
+    final error = validarNombreNegocio(name) ?? validarTelefonoNegocio(phone);
+
+    if (error != null) {
+      setState(() => _validationMessage = error);
       return;
     }
 
     Navigator.pop(context, {
       'nombre': name,
-      'giro': _giro!,
-      'telefono': '+52 $phone',
+      'giro': _giro ?? '',
+      'telefono': phone.isEmpty ? '' : '+52 $phone',
       'activo': _activo ? '1' : '0',
     });
   }
@@ -733,6 +955,7 @@ class _RegisterBusinessSheetState extends State<_RegisterBusinessSheet> {
       borderRadius: BorderRadius.all(Radius.circular(33)),
       borderSide: BorderSide(color: Colors.white, width: 3),
     );
+
     return const InputDecoration(
       contentPadding: EdgeInsets.symmetric(horizontal: 24, vertical: 20),
       enabledBorder: border,
@@ -756,199 +979,183 @@ class _RegisterBusinessSheetState extends State<_RegisterBusinessSheet> {
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
 
-    return SheetDragScope(child: Container(
-      constraints: BoxConstraints(maxHeight: media.size.height * 0.88),
-      decoration: const BoxDecoration(
-        color: AppColors.primary,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(33)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // ---------- Barra superior (arrastra hacia abajo para cerrar) ----------
-                const SheetHandle(),
-
-                Text(
-                  _isEditing ? 'Modificar negocio' : 'Registrar nuevo negocio',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-
-                const SizedBox(height: 14),
-                Container(height: 1.5, color: Colors.white),
-                const SizedBox(height: 24),
-
-                const Text(
-                  'Estos campos son obligatorios',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 18, color: Colors.white),
-                ),
-
-                const SizedBox(height: 24),
-
-                // ---------- Nombre comercial ----------
-                _label('Nombre comercial'),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _nameController,
-                  keyboardType: TextInputType.text,
-                  textInputAction: TextInputAction.next,
-                  cursorColor: Colors.white,
-                  style: const TextStyle(fontSize: 18, color: Colors.white),
-                  decoration: _decoration(),
-                ),
-
-                const SizedBox(height: 20),
-
-                // ---------- Giro de negocio ----------
-                _label('Giro de negocio'),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: _giro,
-                  isExpanded: true,
-                  dropdownColor: AppColors.primary,
-                  borderRadius: BorderRadius.circular(24),
-                  icon: const Icon(
-                    Icons.keyboard_arrow_down,
-                    color: Colors.white,
-                    size: 32,
-                  ),
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                  hint: const Text(
-                    'Abarrotes, ropa, papelería, otro',
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white70,
-                    ),
-                  ),
-                  items: [
-                    for (final giro in _giros)
-                      DropdownMenuItem(value: giro, child: Text(giro)),
-                  ],
-                  onChanged: (value) => setState(() => _giro = value),
-                  decoration: _decoration(),
-                ),
-
-                const SizedBox(height: 20),
-
-                // ---------- Teléfono ----------
-                _label('Teléfono del negocio'),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _phoneController,
-                  keyboardType: TextInputType.phone,
-                  textInputAction: TextInputAction.done,
-                  cursorColor: Colors.white,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                  // Solo dígitos y máximo 10 caracteres
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(10),
-                  ],
-                  decoration: _decoration().copyWith(
-                    prefixText: '+52 ',
-                    prefixStyle: const TextStyle(
-                      fontSize: 18,
+    return SheetDragScope(
+      child: Container(
+        constraints: BoxConstraints(maxHeight: media.size.height * 0.88),
+        decoration: const BoxDecoration(
+          color: AppColors.primary,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(33)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SheetHandle(),
+                  Text(
+                    _isEditing
+                        ? 'Modificar negocio'
+                        : 'Registrar nuevo negocio',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 20,
                       fontWeight: FontWeight.bold,
                       color: Colors.white,
                     ),
                   ),
-                  onSubmitted: (_) => _next(),
-                ),
-
-                if (_showError && _phoneController.text.length != 10)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8, left: 16),
-                    child: Text(
-                      'El teléfono debe tener 10 dígitos',
-                      style: TextStyle(fontSize: 15, color: Colors.white),
-                    ),
-                  ),
-
-                if (_showError) ...[
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
+                  Container(height: 1.5, color: Colors.white),
+                  const SizedBox(height: 24),
                   const Text(
-                    'Completa todos los campos para continuar',
+                    'El nombre comercial es obligatorio',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 16, color: Colors.white),
+                    style: TextStyle(fontSize: 18, color: Colors.white),
                   ),
-                ],
-
-                const SizedBox(height: 24),
-                Container(height: 1.5, color: Colors.white),
-                const SizedBox(height: 20),
-
-                // ---------- Estado del negocio ----------
-                _StatusButton(
-                  active: _activo,
-                  onPressed: () => setState(() => _activo = !_activo),
-                ),
-
-                const SizedBox(height: 16),
-
-                // ---------- Botón siguiente ----------
-                SizedBox(
-                  height: 66,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.white,
-                      foregroundColor: AppColors.primary,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(33),
-                      ),
+                  const SizedBox(height: 24),
+                  _label('Nombre comercial'),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _nameController,
+                    textInputAction: TextInputAction.next,
+                    cursorColor: Colors.white,
+                    style: const TextStyle(fontSize: 18, color: Colors.white),
+                    inputFormatters: [LengthLimitingTextInputFormatter(80)],
+                    onChanged: (_) {
+                      if (_validationMessage != null) {
+                        setState(() => _validationMessage = null);
+                      }
+                    },
+                    decoration: _decoration(),
+                  ),
+                  const SizedBox(height: 20),
+                  _label('Giro de negocio (opcional)'),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: _giro,
+                    isExpanded: true,
+                    dropdownColor: AppColors.primary,
+                    borderRadius: BorderRadius.circular(24),
+                    icon: const Icon(
+                      Icons.keyboard_arrow_down,
+                      color: Colors.white,
+                      size: 32,
                     ),
-                    onPressed: _next,
-                    child: const Text(
-                      'Siguiente',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                    hint: const Text(
+                      'Seleccionar giro',
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 22,
+                        fontSize: 16,
                         fontWeight: FontWeight.bold,
-                        color: AppColors.primary,
+                        color: Colors.white70,
+                      ),
+                    ),
+                    items: [
+                      for (final giro in _giros)
+                        DropdownMenuItem(value: giro, child: Text(giro)),
+                    ],
+                    onChanged: (value) {
+                      setState(() => _giro = value);
+                    },
+                    decoration: _decoration(),
+                  ),
+                  const SizedBox(height: 20),
+                  _label('Teléfono del negocio (opcional)'),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _phoneController,
+                    keyboardType: TextInputType.phone,
+                    textInputAction: TextInputAction.done,
+                    cursorColor: Colors.white,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(10),
+                    ],
+                    onChanged: (_) {
+                      if (_validationMessage != null) {
+                        setState(() => _validationMessage = null);
+                      }
+                    },
+                    decoration: _decoration().copyWith(
+                      prefixText: '+52 ',
+                      prefixStyle: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    onSubmitted: (_) => _next(),
+                  ),
+                  if (_validationMessage != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _validationMessage!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 16, color: Colors.white),
+                    ),
+                  ],
+                  const SizedBox(height: 24),
+                  Container(height: 1.5, color: Colors.white),
+                  const SizedBox(height: 20),
+                  _StatusButton(
+                    active: _activo,
+                    onPressed: () {
+                      setState(() => _activo = !_activo);
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    height: 66,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: AppColors.primary,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(33),
+                        ),
+                      ),
+                      onPressed: _next,
+                      child: const Text(
+                        'Siguiente',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primary,
+                        ),
                       ),
                     ),
                   ),
-                ),
-
-                const SizedBox(height: 32),
-              ],
+                  const SizedBox(height: 32),
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ));
+    );
   }
 }
 
-// ---------------------------------------------------------------------------
-// Segunda pestaña: datos opcionales
-// ---------------------------------------------------------------------------
+// ============================================================
+// SEGUNDO FORMULARIO: DATOS OPCIONALES
+// ============================================================
 
 class _OptionalBusinessSheet extends StatefulWidget {
-  /// Negocio a modificar. Si es null, se está registrando uno nuevo.
   final _Business? initial;
-
-  /// Estado (activo/inactivo) elegido en la primera pestaña.
   final bool initialActivo;
 
   const _OptionalBusinessSheet({this.initial, this.initialActivo = true});
@@ -958,22 +1165,33 @@ class _OptionalBusinessSheet extends StatefulWidget {
 }
 
 class _OptionalBusinessSheetState extends State<_OptionalBusinessSheet> {
+  late final TextEditingController _emailController = TextEditingController(
+    text: widget.initial?.email,
+  );
 
-  late final _emailController =
-      TextEditingController(text: widget.initial?.email);
-  late final _addressController =
-      TextEditingController(text: widget.initial?.address);
-  late final _rfcController = TextEditingController(text: widget.initial?.rfc);
+  late final TextEditingController _addressController = TextEditingController(
+    text: widget.initial?.address,
+  );
+
+  late final TextEditingController _rfcController = TextEditingController(
+    text: widget.initial?.rfc,
+  );
 
   late bool _activo = widget.initialActivo;
 
-  // Ruta y nombre del logotipo (al modificar, parte del logotipo actual).
   late String? _logoPath = widget.initial?.logoPath;
   late String? _logoName = _logoPath?.split(RegExp(r'[\\/]')).last;
+
   String? _logoError;
   bool _submitted = false;
 
   bool get _isEditing => widget.initial != null;
+
+  String? get _emailError => validarCorreoNegocio(_emailController.text);
+
+  String? get _rfcError => validarRfcNegocio(_rfcController.text);
+
+  String? get _addressError => validarDireccionNegocio(_addressController.text);
 
   @override
   void dispose() {
@@ -989,30 +1207,26 @@ class _OptionalBusinessSheetState extends State<_OptionalBusinessSheet> {
       _rfcController.text.trim().isNotEmpty ||
       _logoName != null;
 
-  String? get _emailError {
-    final email = _emailController.text.trim();
-    if (email.isEmpty) return null;
-    if (!email.contains('@')) return 'El correo debe contener "@"';
-    final valid = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email);
-    return valid ? null : 'Escribe un correo electrónico válido';
-  }
-
-  String? get _rfcError {
-    final rfc = _rfcController.text.trim();
-    if (rfc.isEmpty) return null;
-    return (rfc.length == 12 || rfc.length == 13)
-        ? null
-        : 'El RFC debe tener 12 o 13 caracteres';
-  }
-
   Future<void> _uploadLogo() async {
     try {
-      // Abre la galería de fotos del dispositivo
       final image = await ImagePicker().pickImage(
         source: ImageSource.gallery,
         imageQuality: 85,
       );
-      if (image == null || !mounted) return; // el usuario canceló
+
+      if (image == null || !mounted) return;
+
+      final extension = image.path.split('.').last.toLowerCase();
+
+      const allowedExtensions = ['jpg', 'jpeg', 'png', 'webp'];
+
+      if (!allowedExtensions.contains(extension)) {
+        setState(() {
+          _logoError = 'Formato no permitido. Usa JPG, JPEG, PNG o WEBP.';
+        });
+        return;
+      }
+
       setState(() {
         _logoPath = image.path;
         _logoName = image.name;
@@ -1020,18 +1234,27 @@ class _OptionalBusinessSheetState extends State<_OptionalBusinessSheet> {
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() => _logoError = 'No se pudo abrir la galería');
+
+      setState(() {
+        _logoError = 'No se pudo abrir la galería.';
+      });
     }
   }
 
-  void _removeLogo() => setState(() {
-        _logoName = null;
-        _logoPath = null;
-      });
+  void _removeLogo() {
+    setState(() {
+      _logoName = null;
+      _logoPath = null;
+      _logoError = null;
+    });
+  }
 
   void _finish() {
     setState(() => _submitted = true);
-    if (_emailError != null || _rfcError != null) return;
+
+    if (_emailError != null || _rfcError != null || _addressError != null) {
+      return;
+    }
 
     final data = <String, String>{
       'activo': _activo ? '1' : '0',
@@ -1042,7 +1265,9 @@ class _OptionalBusinessSheetState extends State<_OptionalBusinessSheet> {
       if (_rfcController.text.trim().isNotEmpty)
         'rfc': _rfcController.text.trim().toUpperCase(),
       'logo': ?_logoPath,
+      if (_logoPath == null && widget.initial?.logoPath != null) 'logo': '',
     };
+
     Navigator.pop(context, data);
   }
 
@@ -1061,6 +1286,7 @@ class _OptionalBusinessSheetState extends State<_OptionalBusinessSheet> {
       borderRadius: BorderRadius.all(Radius.circular(33)),
       borderSide: BorderSide(color: Colors.white, width: 3),
     );
+
     return const InputDecoration(
       contentPadding: EdgeInsets.symmetric(horizontal: 24, vertical: 20),
       enabledBorder: border,
@@ -1102,6 +1328,14 @@ class _OptionalBusinessSheetState extends State<_OptionalBusinessSheet> {
       textCapitalization: textCapitalization,
       cursorColor: Colors.white,
       style: const TextStyle(fontSize: 18, color: Colors.white),
+      inputFormatters: [
+        if (identical(controller, _addressController))
+          LengthLimitingTextInputFormatter(150),
+        if (identical(controller, _rfcController))
+          FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9ñÑ&]')),
+        if (identical(controller, _rfcController))
+          LengthLimitingTextInputFormatter(13),
+      ],
       decoration: _decoration(),
       onChanged: (_) => setState(() {}),
     );
@@ -1111,247 +1345,238 @@ class _OptionalBusinessSheetState extends State<_OptionalBusinessSheet> {
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
 
-    // La tarjeta se ajusta al contenido y crece (con animación) cuando
-    // aparecen errores o el logotipo seleccionado, hasta un 92 % de la pantalla.
-    return SheetDragScope(child: AnimatedSize(
-      duration: const Duration(milliseconds: 250),
-      curve: Curves.easeOut,
-      alignment: Alignment.bottomCenter,
-      child: Container(
-        constraints: BoxConstraints(maxHeight: media.size.height * 0.92),
-        decoration: const BoxDecoration(
-          color: AppColors.primary,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(33)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // ---------- Barra superior (arrastra hacia abajo para cerrar) ----------
-                  const SheetHandle(),
-
-                  Text(
-                    _isEditing ? 'Modificar negocio' : 'Registrar nuevo negocio',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
+    return SheetDragScope(
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+        alignment: Alignment.bottomCenter,
+        child: Container(
+          constraints: BoxConstraints(maxHeight: media.size.height * 0.92),
+          decoration: const BoxDecoration(
+            color: AppColors.primary,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(33)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SheetHandle(),
+                    Text(
+                      _isEditing
+                          ? 'Modificar negocio'
+                          : 'Registrar nuevo negocio',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
                     ),
-                  ),
-
-                  const SizedBox(height: 14),
-                  Container(height: 1.5, color: Colors.white),
-                  const SizedBox(height: 20),
-
-                  const Text(
-                    'Estos campos no son obligatorios',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 18, color: Colors.white),
-                  ),
-
-                  const SizedBox(height: 20),
-
-                  // ---------- Correo electrónico ----------
-                  _label('Correo electrónico', suffix: '(del negocio)'),
-                  const SizedBox(height: 8),
-                  _field(
-                    controller: _emailController,
-                    keyboardType: TextInputType.emailAddress,
-                    textInputAction: TextInputAction.next,
-                  ),
-                  if (_submitted && _emailError != null) _error(_emailError!),
-
-                  const SizedBox(height: 20),
-
-                  // ---------- Dirección ----------
-                  _label('Dirección del negocio'),
-                  const SizedBox(height: 8),
-                  _field(
-                    controller: _addressController,
-                    keyboardType: TextInputType.streetAddress,
-                    textInputAction: TextInputAction.next,
-                  ),
-
-                  const SizedBox(height: 20),
-
-                  // ---------- RFC ----------
-                  _label('RFC'),
-                  const SizedBox(height: 8),
-                  _field(
-                    controller: _rfcController,
-                    keyboardType: TextInputType.text,
-                    textInputAction: TextInputAction.done,
-                    textCapitalization: TextCapitalization.characters,
-                  ),
-                  if (_submitted && _rfcError != null) _error(_rfcError!),
-
-                  const SizedBox(height: 20),
-
-                  // ---------- Logotipo ----------
-                  _label('Logotipo del negocio'),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    height: 64,
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: Colors.white, width: 3),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(33),
+                    const SizedBox(height: 14),
+                    Container(height: 1.5, color: Colors.white),
+                    const SizedBox(height: 20),
+                    const Text(
+                      'Estos campos son opcionales',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 18, color: Colors.white),
+                    ),
+                    const SizedBox(height: 20),
+                    _label('Correo electrónico', suffix: '(del negocio)'),
+                    const SizedBox(height: 8),
+                    _field(
+                      controller: _emailController,
+                      keyboardType: TextInputType.emailAddress,
+                      textInputAction: TextInputAction.next,
+                    ),
+                    if (_submitted && _emailError != null) _error(_emailError!),
+                    const SizedBox(height: 20),
+                    _label('Dirección del negocio'),
+                    const SizedBox(height: 8),
+                    _field(
+                      controller: _addressController,
+                      keyboardType: TextInputType.streetAddress,
+                      textInputAction: TextInputAction.next,
+                    ),
+                    if (_submitted && _addressError != null)
+                      _error(_addressError!),
+                    const SizedBox(height: 20),
+                    _label('RFC'),
+                    const SizedBox(height: 8),
+                    _field(
+                      controller: _rfcController,
+                      keyboardType: TextInputType.text,
+                      textInputAction: TextInputAction.done,
+                      textCapitalization: TextCapitalization.characters,
+                    ),
+                    if (_submitted && _rfcError != null) _error(_rfcError!),
+                    const SizedBox(height: 20),
+                    _label('Logotipo del negocio'),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 64,
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Colors.white, width: 3),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(33),
+                          ),
                         ),
-                      ),
-                      onPressed: _uploadLogo,
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.file_download_outlined,
-                            color: Colors.white,
-                            size: 28,
-                          ),
-                          SizedBox(width: 12),
-                          Text(
-                            'Subir archivo',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
+                        onPressed: _uploadLogo,
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.file_download_outlined,
                               color: Colors.white,
+                              size: 28,
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                  if (_logoError != null) _error(_logoError!),
-
-                  // Archivo seleccionado (hace crecer la tarjeta)
-                  if (_logoName != null) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.only(left: 20, right: 4),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: Colors.white, width: 2),
-                        borderRadius: BorderRadius.circular(33),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.image_outlined,
-                              color: Colors.white, size: 26),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              _logoName!,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 17,
+                            SizedBox(width: 12),
+                            Text(
+                              'Subir archivo',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
                                 color: Colors.white,
                               ),
                             ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close, color: Colors.white),
-                            onPressed: _removeLogo,
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ],
-
-                  const SizedBox(height: 24),
-                  Container(height: 1.5, color: Colors.white),
-                  const SizedBox(height: 20),
-
-                  // ---------- Estado del negocio ----------
-                  _StatusButton(
-                    active: _activo,
-                    onPressed: () => setState(() => _activo = !_activo),
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  // ---------- Botón completar después / guardar ----------
-                  SizedBox(
-                    height: 66,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: AppColors.primary,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
+                    if (_logoError != null) _error(_logoError!),
+                    if (_logoName != null) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.only(left: 20, right: 4),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Colors.white, width: 2),
                           borderRadius: BorderRadius.circular(33),
                         ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.image_outlined,
+                              color: Colors.white,
+                              size: 26,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                _logoName!,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(
+                                Icons.close,
+                                color: Colors.white,
+                              ),
+                              onPressed: _removeLogo,
+                            ),
+                          ],
+                        ),
                       ),
-                      onPressed: _finish,
-                      child: Text(
-                        (_hasData || _isEditing) ? 'Guardar' : 'Completar después',
-                        style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.primary,
+                    ],
+                    const SizedBox(height: 24),
+                    Container(height: 1.5, color: Colors.white),
+                    const SizedBox(height: 20),
+                    _StatusButton(
+                      active: _activo,
+                      onPressed: () {
+                        setState(() => _activo = !_activo);
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      height: 66,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: AppColors.primary,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(33),
+                          ),
+                        ),
+                        onPressed: _finish,
+                        child: Text(
+                          (_hasData || _isEditing)
+                              ? 'Guardar'
+                              : 'Completar después',
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.primary,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-
-                  const SizedBox(height: 32),
-                ],
+                    const SizedBox(height: 32),
+                  ],
+                ),
               ),
             ),
           ),
         ),
       ),
-    ));
+    );
   }
 }
 
-// ---------------------------------------------------------------------------
-// Modelo y tarjeta de negocio
-// ---------------------------------------------------------------------------
+// MODELO LOCAL DE NEGOCIO
 
 class _Business {
+  final int id;
   final String name;
   final String type;
-  final String phone; // con prefijo, ej. "+52 5512345678"
+  final String phone;
   final bool activo;
+  final bool esPrincipal;
   final String? email;
   final String? address;
   final String? rfc;
   final String? logoPath;
 
   const _Business({
+    required this.id,
     required this.name,
     required this.type,
     required this.phone,
     this.activo = true,
+    this.esPrincipal = false,
     this.email,
     this.address,
     this.rfc,
     this.logoPath,
   });
 
-  /// Teléfono sin el prefijo "+52 ", para mostrarlo en el formulario.
   String get phoneDigits => phone.replaceFirst('+52 ', '');
 
-  factory _Business.fromMap(Map<String, String> map) {
+  factory _Business.fromDatabase(Map<String, Object?> map) {
     return _Business(
-      name: map['nombre']!,
-      type: map['giro']!,
-      phone: map['telefono']!,
-      activo: map['activo'] != '0',
-      email: map['correo'],
-      address: map['direccion'],
-      rfc: map['rfc'],
-      logoPath: map['logo'],
+      id: (map['negocio_id'] as num).toInt(),
+      name: map['negocio_nombre_comercial']?.toString() ?? '',
+      type: map['negocio_giro']?.toString() ?? '',
+      phone: map['negocio_telefono']?.toString() ?? '',
+      activo: map['negocio_activo'] == 1,
+      esPrincipal: map['negocio_es_principal'] == 1,
+      email: map['negocio_correo']?.toString(),
+      address: map['negocio_direccion']?.toString(),
+      rfc: map['negocio_rfc']?.toString(),
+      logoPath: map['negocio_logo']?.toString(),
     );
   }
 
-  Map<String, String> toMap() {
+  Map<String, String> toFormMap() {
     return {
       'nombre': name,
       'giro': type,
@@ -1365,15 +1590,14 @@ class _Business {
   }
 }
 
+// ============================================================
+// TARJETA DE NEGOCIO
+// ============================================================
+
 class _BusinessCard extends StatelessWidget {
-
   final _Business business;
-
-  /// Se llama al tocar la tarjeta (abre el negocio).
   final VoidCallback onTap;
-
-  /// Se llama al mantener presionada la tarjeta, con la posición del dedo.
-  final void Function(Offset globalPosition) onLongPress;
+  final ValueChanged<Offset> onLongPress;
 
   const _BusinessCard({
     required this.business,
@@ -1383,12 +1607,14 @@ class _BusinessCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final logoPath = business.logoPath;
+    final path = business.logoPath;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      onLongPressStart: (details) => onLongPress(details.globalPosition),
+      onLongPressStart: (details) {
+        onLongPress(details.globalPosition);
+      },
       child: Container(
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
@@ -1397,7 +1623,6 @@ class _BusinessCard extends StatelessWidget {
         ),
         child: Row(
           children: [
-            // Logo: si no se eligió imagen, queda un cuadro blanco en blanco
             Container(
               width: 110,
               height: 110,
@@ -1406,12 +1631,20 @@ class _BusinessCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(24),
               ),
               clipBehavior: Clip.antiAlias,
-              child: logoPath == null
-                  ? null
+              child: path == null || path.isEmpty
+                  ? const Icon(
+                      Icons.storefront_outlined,
+                      color: AppColors.primary,
+                      size: 54,
+                    )
                   : Image.file(
-                      File(logoPath),
+                      File(path),
                       fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                      errorBuilder: (_, _, _) => const Icon(
+                        Icons.storefront_outlined,
+                        color: AppColors.primary,
+                        size: 54,
+                      ),
                     ),
             ),
             const SizedBox(width: 16),
@@ -1432,12 +1665,25 @@ class _BusinessCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    business.type,
+                    business.type.isEmpty
+                        ? 'Giro no especificado'
+                        : business.type,
                     textAlign: TextAlign.center,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 18, color: Colors.white),
                   ),
+                  if (business.esPrincipal) ...[
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Negocio principal',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white70,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
