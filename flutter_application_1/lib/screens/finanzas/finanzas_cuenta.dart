@@ -199,6 +199,47 @@ class AppEstado extends ChangeNotifier {
 
 final estado = AppEstado();
 
+/// Carga el perfil del usuario que tiene la sesión activa.
+Future<void> cargarPerfilSesion() async {
+  final usuarioId = SesionUsuario.usuarioId;
+
+  if (usuarioId == null) {
+    throw StateError('No hay una sesión activa.');
+  }
+
+  final perfil = await AuthRepository().obtenerPerfil(usuarioId: usuarioId);
+
+  if (perfil == null) {
+    throw StateError('No se encontró el perfil del usuario.');
+  }
+
+  final nombre = perfil['usuario_nombre']?.toString().trim() ?? '';
+
+  final apellidoPaterno =
+      perfil['usuario_apellido_paterno']?.toString().trim() ??
+      perfil['usuario_apellido']?.toString().trim() ??
+      '';
+
+  final apellidoMaterno =
+      perfil['usuario_apellido_materno']?.toString().trim() ?? '';
+
+  final nombreCompleto = [
+    nombre,
+    apellidoPaterno,
+    apellidoMaterno,
+  ].where((parte) => parte.isNotEmpty).join(' ');
+
+  final correo = perfil['usuario_correo']?.toString() ?? '';
+  final telefono = perfil['usuario_telefono']?.toString() ?? '';
+
+  final rol = SesionUsuario.rol == 'empleado' ? 'Empleado' : 'Administrador';
+
+  SesionUsuario.nombre = nombreCompleto;
+  SesionUsuario.correo = correo;
+
+  estado.guardarPerfil(nombreCompleto, correo, telefono, rol);
+}
+
 // ======================== COMPONENTES BASE ========================
 class Pantalla extends StatelessWidget {
   const Pantalla({
@@ -540,6 +581,44 @@ void aviso(BuildContext context, String texto) {
     );
 }
 
+/// Bloquea pantallas administrativas para empleados.
+Widget pantallaSinPermiso(BuildContext context, String titulo) {
+  return Pantalla(
+    titulo: titulo,
+    hijo: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.lock_outline, color: kRojo, size: 56),
+            const SizedBox(height: 16),
+            const Text(
+              'Acceso restringido',
+              style: TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w700,
+                color: kTexto,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Tu cuenta de empleado no tiene permiso para acceder a esta sección.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: kTextoSuave),
+            ),
+            const SizedBox(height: 20),
+            BotonPrincipal(
+              texto: 'Regresar',
+              alPresionar: () => Navigator.maybePop(context),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 class FilaMovimiento extends StatelessWidget {
   const FilaMovimiento({super.key, required this.m});
   final Movimiento m;
@@ -591,6 +670,8 @@ class FilaMovimiento extends StatelessWidget {
 }
 
 // ======================== FINANZAS ========================
+
+// ======================== FINANZAS ========================
 class FinanzasPage extends StatelessWidget {
   const FinanzasPage({super.key});
 
@@ -620,10 +701,15 @@ class FinanzasPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!SesionUsuario.esAdministrador) {
+      return pantallaSinPermiso(context, 'Finanzas');
+    }
+
     return ListenableBuilder(
       listenable: estado,
       builder: (context, _) {
         final recientes = estado.movimientos.take(3).toList();
+
         return Pantalla(
           titulo: 'Finanzas',
           atras: Navigator.canPop(context),
@@ -1295,19 +1381,94 @@ class _DialogoNuevaCuentaState extends State<_DialogoNuevaCuenta> {
 }
 
 // ======================== MI CUENTA ========================
-class MiCuentaPage extends StatelessWidget {
+
+class MiCuentaPage extends StatefulWidget {
   const MiCuentaPage({super.key});
 
-  void _ir(BuildContext context, Widget pagina) =>
-      Navigator.push(context, MaterialPageRoute(builder: (_) => pagina));
+  @override
+  State<MiCuentaPage> createState() => _MiCuentaPageState();
+}
+
+class _MiCuentaPageState extends State<MiCuentaPage> {
+  bool _cargando = true;
+  String? _error;
+
+  void _ir(BuildContext context, Widget pagina) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => pagina));
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _cargarPerfil();
+  }
+
+  Future<void> _cargarPerfil() async {
+    try {
+      await cargarPerfilSesion();
+
+      if (!mounted) return;
+
+      setState(() {
+        _cargando = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _error = e.toString();
+        _cargando = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (_cargando) {
+      return const Pantalla(
+        titulo: 'Mi cuenta',
+        atras: true,
+        hijo: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (_error != null) {
+      return Pantalla(
+        titulo: 'Mi cuenta',
+        atras: true,
+        hijo: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.error_outline, size: 40, color: Colors.red),
+                const SizedBox(height: 12),
+                const Text('No se pudo cargar tu perfil'),
+                const SizedBox(height: 8),
+                Text(_error!, textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                BotonPrincipal(
+                  texto: 'Reintentar',
+                  alPresionar: () {
+                    setState(() {
+                      _cargando = true;
+                      _error = null;
+                    });
+                    _cargarPerfil();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return ListenableBuilder(
       listenable: estado,
       builder: (context, _) => Pantalla(
         titulo: 'Mi cuenta',
-        // Botón de salir (arriba a la izquierda): regresa a la vista anterior.
         atras: true,
         hijo: ListView(
           padding: const EdgeInsets.all(16),
@@ -1376,39 +1537,50 @@ class MiCuentaPage extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
+
             BotonPrincipal(
               texto: 'Información personal',
               flecha: true,
               alPresionar: () => _ir(context, const InfoPersonalPage()),
             ),
             const SizedBox(height: 12),
-            BotonPrincipal(
-              texto: 'Mi negocio',
-              flecha: true,
-              alPresionar: () => _ir(context, const MiNegocioPage()),
-            ),
-            const SizedBox(height: 12),
+
+            // Solo el administrador puede administrar los datos del negocio.
+            if (SesionUsuario.esAdministrador) ...[
+              BotonPrincipal(
+                texto: 'Mi negocio',
+                flecha: true,
+                alPresionar: () => _ir(context, const MiNegocioPage()),
+              ),
+              const SizedBox(height: 12),
+            ],
+
             BotonPrincipal(
               texto: 'Seguridad',
               flecha: true,
               alPresionar: () => _ir(context, const SeguridadPage()),
             ),
             const SizedBox(height: 20),
-            const Text(
-              'Administración',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: kTextoSuave,
+
+            // Finanzas es una función exclusiva del administrador.
+            if (SesionUsuario.esAdministrador) ...[
+              const Text(
+                'Administración',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: kTextoSuave,
+                ),
               ),
-            ),
-            const SizedBox(height: 10),
-            BotonPrincipal(
-              texto: 'Finanzas',
-              flecha: true,
-              alPresionar: () => _ir(context, const FinanzasPage()),
-            ),
-            const SizedBox(height: 12),
+              const SizedBox(height: 10),
+              BotonPrincipal(
+                texto: 'Finanzas',
+                flecha: true,
+                alPresionar: () => _ir(context, const FinanzasPage()),
+              ),
+              const SizedBox(height: 12),
+            ],
+
             BotonSecundario(
               texto: 'Cerrar sesión',
               alPresionar: () => _ir(context, const CerrarSesionPage()),
@@ -1802,6 +1974,8 @@ class _MiNegocioPageState extends State<MiNegocioPage> {
 
 // ======================== SEGURIDAD ========================
 
+// ======================== SEGURIDAD ========================
+
 class SeguridadPage extends StatefulWidget {
   const SeguridadPage({super.key});
 
@@ -1831,13 +2005,39 @@ class _SeguridadPageState extends State<SeguridadPage> {
     final nueva = _nueva.text;
     final confirmar = _confirmar.text;
 
+    // Validar contraseña actual.
     if (actual.isEmpty) {
       aviso(context, 'Escribe tu contraseña actual');
       return;
     }
 
+    // Validar longitud mínima.
     if (nueva.length < 8) {
-      aviso(context, 'La nueva contraseña debe tener mínimo 8 caracteres');
+      aviso(context, 'Mínimo 8 caracteres');
+      return;
+    }
+
+    // Validar letra mayúscula.
+    if (!RegExp(r'[A-Z]').hasMatch(nueva)) {
+      aviso(context, 'Agrega una letra mayúscula');
+      return;
+    }
+
+    // Validar letra minúscula.
+    if (!RegExp(r'[a-z]').hasMatch(nueva)) {
+      aviso(context, 'Agrega una letra minúscula');
+      return;
+    }
+
+    // Validar número.
+    if (!RegExp(r'[0-9]').hasMatch(nueva)) {
+      aviso(context, 'Agrega un número');
+      return;
+    }
+
+    // Validar confirmación.
+    if (confirmar.isEmpty) {
+      aviso(context, 'Confirma tu contraseña');
       return;
     }
 
@@ -1877,7 +2077,7 @@ class _SeguridadPageState extends State<SeguridadPage> {
     } catch (e) {
       if (!mounted) return;
 
-      aviso(context, e.toString().replaceFirst('Bad state: ', ''));
+      aviso(context, e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) {
         setState(() => _guardando = false);

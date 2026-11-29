@@ -3,6 +3,8 @@ import 'package:sqflite/sqflite.dart';
 import 'database_helper.dart';
 import 'password_hasher.dart';
 
+import 'package:flutter/foundation.dart';
+
 class AuthRepository {
   /// Registra un administrador y devuelve su ID.
   Future<int> registrarAdministrador({
@@ -107,6 +109,8 @@ class AuthRepository {
   }
 
   /// Inicia sesión y devuelve los datos del usuario.
+
+  /// Inicia sesión y devuelve los datos del usuario junto con su rol.
   Future<Map<String, Object?>?> iniciarSesion({
     required String correo,
     required String password,
@@ -119,11 +123,17 @@ class AuthRepository {
 
     final db = await abrirBaseDeDatos();
 
-    final resultado = await db.query(
-      'usuarios',
-      where: 'LOWER(TRIM(usuario_correo)) = ?',
-      whereArgs: [correoLimpio],
-      limit: 1,
+    final resultado = await db.rawQuery(
+      '''
+      SELECT
+        usuarios.*,
+        roles.rol_nombre AS rol_nombre
+      FROM usuarios
+      INNER JOIN roles ON usuarios.rol_id = roles.rol_id
+      WHERE LOWER(TRIM(usuarios.usuario_correo)) = ?
+      LIMIT 1
+      ''',
+      [correoLimpio],
     );
 
     if (resultado.isEmpty) {
@@ -143,7 +153,32 @@ class AuthRepository {
       return null;
     }
 
+    debugPrint('=== USUARIO AUTENTICADO ===');
+    debugPrint('ID: ${usuario['usuario_id']}');
+    debugPrint('CORREO: ${usuario['usuario_correo']}');
+    debugPrint('NOMBRE: ${usuario['usuario_nombre']}');
+    debugPrint('ROL: ${usuario['rol_nombre']}');
+    debugPrint('===========================');
+
     return usuario;
+  }
+
+  /// Obtiene los datos del perfil de un usuario por su ID.
+  Future<Map<String, Object?>?> obtenerPerfil({required int usuarioId}) async {
+    final db = await abrirBaseDeDatos();
+
+    final resultado = await db.query(
+      'usuarios',
+      where: 'usuario_id = ?',
+      whereArgs: [usuarioId],
+      limit: 1,
+    );
+
+    if (resultado.isEmpty) {
+      return null;
+    }
+
+    return resultado.first;
   }
 
   /// Actualiza los datos personales del usuario autenticado.

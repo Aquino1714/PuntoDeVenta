@@ -1,4 +1,3 @@
-
 class SesionUsuario {
   SesionUsuario._();
 
@@ -10,9 +9,12 @@ class SesionUsuario {
 
   static bool get haySesion => usuarioId != null;
 
-  static bool get esAdministrador => rol == 'administrador';
+  static bool get esAdministrador {
+    final rolNormalizado = rol.trim().toLowerCase();
+    return rolNormalizado == 'admin' || rolNormalizado == 'administrador';
+  }
 
-  static bool get esEmpleado => rol == 'empleado';
+  static bool get esEmpleado => rol.trim().toLowerCase() == 'empleado';
 
   static void iniciar({
     required int id,
@@ -25,7 +27,16 @@ class SesionUsuario {
     negocioId = idNegocio;
     nombre = nombreUsuario;
     correo = correoUsuario;
-    rol = rolUsuario;
+
+    final rolNormalizado = rolUsuario.trim().toLowerCase();
+
+    if (rolNormalizado == 'admin' || rolNormalizado == 'administrador') {
+      rol = 'administrador';
+    } else if (rolNormalizado == 'empleado') {
+      rol = 'empleado';
+    } else {
+      rol = rolNormalizado;
+    }
   }
 
   static void seleccionarNegocio(int id) {

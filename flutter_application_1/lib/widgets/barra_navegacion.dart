@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../colors/colors.dart';
 import '../screens/empleados/empleados_screen.dart';
-import '../screens/finanzas/finanzas_cuenta.dart' show FinanzasPage, MiCuentaPage;
+import '../screens/finanzas/finanzas_cuenta.dart'
+    show FinanzasPage, MiCuentaPage;
 import '../screens/acceso/lista_negocios.dart';
 import '../screens/administracion/reportes.dart';
 import '../screens/administracion/usuarios.dart';
@@ -10,6 +12,7 @@ import '../screens/inventario/inventario.dart' show InventarioScreen;
 import '../screens/clientes/clientes_screen.dart' show ClientesScreen;
 import '../screens/negocio/screen5.dart' show Screen5;
 import '../database/sesion_usuario.dart';
+
 /// Nombre del negocio abierto actualmente. Se guarda al entrar a un negocio
 /// (ver lista_negocios.dart) para que las pantallas abiertas desde la barra
 /// sigan mostrando el mismo nombre.
@@ -128,23 +131,17 @@ class BottomNavBar extends StatefulWidget {
       label: 'Ver lista de negocios',
       icon: Icons.home_rounded,
       onTap: (context) {
-  final usuarioId = SesionUsuario.usuarioId;
+        final usuarioId = SesionUsuario.usuarioId;
 
-  if (usuarioId == null) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Debes iniciar sesión primero'),
-      ),
-    );
-    return;
-  }
+        if (usuarioId == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Debes iniciar sesión primero')),
+          );
+          return;
+        }
 
-  Navigator.push(
-    context,
-    sinAnimacion(Screen4(usuarioId: usuarioId)),
-  );
-},
-     
+        Navigator.push(context, sinAnimacion(Screen4(usuarioId: usuarioId)));
+      },
     ),
   ];
 
@@ -223,6 +220,11 @@ class _BottomNavBarState extends State<BottomNavBar> {
     final box = _barKey.currentContext?.findRenderObject() as RenderBox?;
     final barTop = box?.localToGlobal(Offset.zero).dy ?? (screenHeight - 100);
     final bottomOffset = screenHeight - barTop + 12;
+    final items = SesionUsuario.esAdministrador
+        ? BottomNavBar.moreItems
+        : BottomNavBar.moreItems
+              .where((item) => item.label == 'Mi cuenta')
+              .toList();
 
     showGeneralDialog(
       context: context,
@@ -242,7 +244,7 @@ class _BottomNavBarState extends State<BottomNavBar> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    for (final item in BottomNavBar.moreItems)
+                    for (final item in items)
                       _MoreMenuRow(
                         item: item,
                         onTap: () {
@@ -258,8 +260,10 @@ class _BottomNavBarState extends State<BottomNavBar> {
         );
       },
       transitionBuilder: (_, animation, _, child) {
-        final curved =
-            CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+        );
         return FadeTransition(
           opacity: curved,
           child: SlideTransition(
@@ -422,13 +426,17 @@ class _JumpTapState extends State<_JumpTap>
 
   late final Animation<double> _offset = TweenSequence<double>([
     TweenSequenceItem(
-      tween: Tween<double>(begin: 0, end: -14)
-          .chain(CurveTween(curve: Curves.easeOut)),
+      tween: Tween<double>(
+        begin: 0,
+        end: -14,
+      ).chain(CurveTween(curve: Curves.easeOut)),
       weight: 35,
     ),
     TweenSequenceItem(
-      tween: Tween<double>(begin: -14, end: 0)
-          .chain(CurveTween(curve: Curves.bounceOut)),
+      tween: Tween<double>(
+        begin: -14,
+        end: 0,
+      ).chain(CurveTween(curve: Curves.bounceOut)),
       weight: 65,
     ),
   ]).animate(_controller);
@@ -474,10 +482,8 @@ class _JumpTapState extends State<_JumpTap>
       onTap: _handleTap,
       child: AnimatedBuilder(
         animation: _offset,
-        builder: (_, child) => Transform.translate(
-          offset: Offset(0, _offset.value),
-          child: child,
-        ),
+        builder: (_, child) =>
+            Transform.translate(offset: Offset(0, _offset.value), child: child),
         child: widget.child,
       ),
     );

@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
-import '../../colors/colors.dart';
 
-/// Pantalla de inicio de sesión para empleados. Pide el nombre de usuario
-/// y la contraseña que les asignó el administrador. Fondo azul con
-/// elementos blancos.
+import '../../colors/colors.dart';
+import '../../database/auth_repository.dart';
+import '../../database/business_repository.dart';
+import '../../database/sesion_usuario.dart';
+import '../../widgets/barra_navegacion.dart' show nombreNegocioActual;
+import '../negocio/screen5.dart';
+
 class Screen2 extends StatefulWidget {
   const Screen2({super.key});
 
@@ -12,24 +15,135 @@ class Screen2 extends StatefulWidget {
 }
 
 class _Screen2State extends State<Screen2> {
-  final _userController = TextEditingController();
+  final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  bool _obscurePassword = true;
 
-  /// Libera los controladores de texto al cerrar la pantalla.
+  bool _obscurePassword = true;
+  bool _iniciandoSesion = false;
+
   @override
   void dispose() {
-    _userController.dispose();
+    _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
 
-  /// Lee el usuario y la contraseña capturados.
-  /// Pendiente: validar los datos y llamar a la autenticación de empleado.
-  void _login() {
-    final user = _userController.text.trim();
+  void _mostrarAviso(String mensaje) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(mensaje)));
+  }
+
+  Future<void> _login() async {
+    if (_iniciandoSesion) return;
+
+    final correo = _emailController.text.trim().toLowerCase();
     final password = _passwordController.text;
-    debugPrint('Login empleado: $user / ${'*' * password.length}');
+
+    if (correo.isEmpty || password.isEmpty) {
+      _mostrarAviso('Escribe tu correo y tu contraseña.');
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+
+    setState(() => _iniciandoSesion = true);
+
+    try {
+      final usuario = await AuthRepository().iniciarSesion(
+        correo: correo,
+        password: password,
+      );
+
+      if (!mounted) return;
+
+      if (usuario == null) {
+        _mostrarAviso('Correo o contraseña incorrectos.');
+        return;
+      }
+
+      final rol = usuario['rol_nombre']?.toString().trim().toLowerCase() ?? '';
+
+      if (rol != 'empleado') {
+        _mostrarAviso('Esta pantalla es únicamente para empleados.');
+        return;
+      }
+
+      final usuarioId = (usuario['usuario_id'] as num).toInt();
+      final negocioId = (usuario['negocio_id'] as num?)?.toInt();
+
+      if (negocioId == null) {
+        _mostrarAviso('Tu cuenta no tiene un negocio asignado.');
+        return;
+      }
+
+      final negocio = await BusinessRepository().obtenerNegocioEmpleado(
+        usuarioId: usuarioId,
+        negocioId: negocioId,
+        
+      );
+        debugPrint('=== NEGOCIO DEL EMPLEADO ===');
+        debugPrint('USUARIO ID: $usuarioId');
+        debugPrint('NEGOCIO ID: $negocioId');
+        debugPrint('NEGOCIO: $negocio');
+
+      if (!mounted) return;
+
+      if (negocio == null) {
+        _mostrarAviso(
+          'Tu cuenta o negocio están inactivos, o no tienes acceso.',
+        );
+        return;
+      }
+
+      final nombreNegocio =
+          negocio['negocio_nombre_comercial']?.toString() ?? '';
+
+      if (nombreNegocio.isEmpty) {
+        _mostrarAviso('No se pudo identificar tu negocio.');
+        return;
+      }
+
+      final nombre = usuario['usuario_nombre']?.toString() ?? '';
+      final apellido = usuario['usuario_apellido_paterno']?.toString() ?? '';
+      final apellidoMaterno =
+          usuario['usuario_apellido_materno']?.toString() ?? '';
+
+      final nombreCompleto = [
+        nombre,
+        apellido,
+        apellidoMaterno,
+      ].where((dato) => dato.isNotEmpty).join(' ');
+
+      SesionUsuario.iniciar(
+        id: usuarioId,
+        nombreUsuario: nombreCompleto,
+        correoUsuario: correo,
+        rolUsuario: rol,
+        idNegocio: negocioId,
+      );
+
+      SesionUsuario.seleccionarNegocio(negocioId);
+      nombreNegocioActual = nombreNegocio;
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          settings: const RouteSettings(name: '/inicio'),
+          builder: (_) => Screen5(businessName: nombreNegocio),
+        ),
+      );
+    } catch (e, stackTrace) {
+      debugPrint('ERROR LOGIN EMPLEADO: $e');
+      debugPrint('$stackTrace');
+
+      if (!mounted) return;
+      _mostrarAviso('No se pudo iniciar sesión. Inténtalo nuevamente.');
+    } finally {
+      if (mounted) {
+        setState(() => _iniciandoSesion = false);
+      }
+    }
   }
 
   @override
@@ -43,7 +157,6 @@ class _Screen2State extends State<Screen2> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const SizedBox(height: 12),
-
               Stack(
                 alignment: Alignment.topCenter,
                 children: [
@@ -94,35 +207,27 @@ class _Screen2State extends State<Screen2> {
                   ),
                 ],
               ),
-
               const SizedBox(height: 40),
-
               const Text(
                 '¡Hola nuevo usuario!',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 18, color: Colors.white),
               ),
-
               const SizedBox(height: 40),
-
               const Text(
                 'Inicia sesión con los datos que\nte asignaron en tu nuevo empleo',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 18, color: Colors.white),
               ),
-
               const SizedBox(height: 40),
-
-              const _FieldLabel('Nombre de usuario'),
+              const _FieldLabel('Correo electrónico'),
               const SizedBox(height: 8),
               _RoundedTextField(
-                controller: _userController,
-                keyboardType: TextInputType.text,
+                controller: _emailController,
+                keyboardType: TextInputType.emailAddress,
                 textInputAction: TextInputAction.next,
               ),
-
               const SizedBox(height: 24),
-
               const _FieldLabel('Contraseña'),
               const SizedBox(height: 8),
               Row(
@@ -143,12 +248,9 @@ class _Screen2State extends State<Screen2> {
                   ),
                 ],
               ),
-
               const SizedBox(height: 40),
-
               Container(height: 3, color: Colors.white),
               const SizedBox(height: 28),
-
               SizedBox(
                 height: 66,
                 child: ElevatedButton(
@@ -160,18 +262,19 @@ class _Screen2State extends State<Screen2> {
                       borderRadius: BorderRadius.circular(33),
                     ),
                   ),
-                  onPressed: _login,
-                  child: const Text(
-                    'Iniciar sesión',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.primary,
-                    ),
-                  ),
+                  onPressed: _iniciandoSesion ? null : _login,
+                  child: _iniciandoSesion
+                      ? const CircularProgressIndicator()
+                      : const Text(
+                          'Iniciar sesión',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.primary,
+                          ),
+                        ),
                 ),
               ),
-
               const SizedBox(height: 32),
             ],
           ),
@@ -181,9 +284,9 @@ class _Screen2State extends State<Screen2> {
   }
 }
 
-/// Etiqueta blanca en negritas que se coloca arriba de cada campo de texto.
 class _FieldLabel extends StatelessWidget {
   final String text;
+
   const _FieldLabel(this.text);
 
   @override
@@ -199,7 +302,6 @@ class _FieldLabel extends StatelessWidget {
   }
 }
 
-/// Botón circular con ícono de ojo para mostrar u ocultar la contraseña.
 class _EyeButton extends StatelessWidget {
   final bool obscured;
   final VoidCallback onTap;
@@ -220,7 +322,9 @@ class _EyeButton extends StatelessWidget {
           width: 58,
           height: 58,
           child: Icon(
-            obscured ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+            obscured
+                ? Icons.visibility_off_outlined
+                : Icons.visibility_outlined,
             color: Colors.white,
             size: 30,
           ),
@@ -230,8 +334,6 @@ class _EyeButton extends StatelessWidget {
   }
 }
 
-/// Campo de texto con borde blanco y esquinas muy redondeadas,
-/// pensado para fondo azul.
 class _RoundedTextField extends StatelessWidget {
   final TextEditingController controller;
   final bool obscureText;
@@ -262,9 +364,8 @@ class _RoundedTextField extends StatelessWidget {
       onSubmitted: onSubmitted,
       cursorColor: Colors.white,
       style: const TextStyle(fontSize: 18, color: Colors.white),
-      decoration: InputDecoration(
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+      decoration: const InputDecoration(
+        contentPadding: EdgeInsets.symmetric(horizontal: 24, vertical: 20),
         enabledBorder: border,
         focusedBorder: border,
         border: border,

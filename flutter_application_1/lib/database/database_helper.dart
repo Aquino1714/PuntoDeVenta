@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 
+
 Future<Database> abrirBaseDeDatos() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -17,13 +18,12 @@ Future<Database> abrirBaseDeDatos() async {
 
   return openDatabase(
     ruta,
-    version: 7,
+    version: 9,
 
     onConfigure: (db) async {
       await db.execute('PRAGMA foreign_keys = ON');
     },
 
-    // CREACIÓN DE BASE DE DATOS NUEVA
     onCreate: (db, version) async {
       // 1. Roles
       await db.execute('''
@@ -46,7 +46,33 @@ Future<Database> abrirBaseDeDatos() async {
         'rol_descripcion': 'Empleado del negocio',
       });
 
-      // 2. Negocios
+      // 2. Usuarios
+      // Se crea antes de negocios porque negocios referencia usuarios.
+      await db.execute('''
+        CREATE TABLE usuarios (
+          usuario_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          usuario_correo TEXT NOT NULL,
+          usuario_password TEXT NOT NULL,
+          rol_id INTEGER NOT NULL,
+          usuario_activo INTEGER NOT NULL DEFAULT 1,
+          usuario_nombre TEXT,
+          usuario_apellido TEXT,
+          usuario_apellido_paterno TEXT,
+          usuario_nombre_usuario TEXT,
+          usuario_apellido_materno TEXT,
+          negocio_id INTEGER,
+          usuario_telefono TEXT,
+          FOREIGN KEY (rol_id) REFERENCES roles(rol_id),
+          FOREIGN KEY (negocio_id) REFERENCES negocios(negocio_id)
+        )
+      ''');
+
+      await db.execute('''
+        CREATE UNIQUE INDEX idx_usuarios_correo_normalizado
+        ON usuarios(LOWER(TRIM(usuario_correo)))
+      ''');
+
+      // 3. Negocios
       await db.execute('''
         CREATE TABLE negocios (
           negocio_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -65,30 +91,34 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 3. Usuarios
+      // 4. Empleados
       await db.execute('''
-        CREATE TABLE usuarios (
-          usuario_id INTEGER PRIMARY KEY AUTOINCREMENT,
-          usuario_correo TEXT NOT NULL UNIQUE,
-          usuario_password TEXT NOT NULL,
-          rol_id INTEGER NOT NULL,
-          usuario_activo INTEGER NOT NULL DEFAULT 1,
-          usuario_nombre TEXT,
-          usuario_apellido TEXT,
-          usuario_nombre_usuario TEXT,
-          usuario_apellido_materno TEXT,
-          negocio_id INTEGER,
-          usuario_telefono TEXT,
-          FOREIGN KEY (rol_id) REFERENCES roles(rol_id),
-          FOREIGN KEY (negocio_id) REFERENCES negocios(negocio_id)
+        CREATE TABLE empleados (
+          empleado_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          empleado_negocio_id INTEGER NOT NULL,
+          empleado_usuario_id INTEGER,
+          empleado_nombre TEXT NOT NULL,
+          empleado_apellido_paterno TEXT,
+          empleado_apellido_materno TEXT,
+          empleado_telefono TEXT,
+          empleado_direccion TEXT,
+          empleado_puesto TEXT NOT NULL,
+          empleado_turno TEXT,
+          empleado_contacto_emergencia TEXT,
+          empleado_sueldo_base REAL NOT NULL,
+          empleado_periodicidad_pago TEXT NOT NULL
+            CHECK (empleado_periodicidad_pago IN (
+              'semanal', 'quincenal', 'mensual'
+            )),
+          empleado_activo INTEGER NOT NULL DEFAULT 1,
+          FOREIGN KEY (empleado_negocio_id)
+            REFERENCES negocios(negocio_id),
+          FOREIGN KEY (empleado_usuario_id)
+            REFERENCES usuarios(usuario_id)
         )
       ''');
-      await db.execute('''
-        CREATE UNIQUE INDEX idx_usuarios_correo_normalizado
-        ON usuarios(LOWER(TRIM(usuario_correo)))
-      ''');
 
-      // 4. Categorías
+      // 5. Categorías
       await db.execute('''
         CREATE TABLE categorias (
           cat_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -100,7 +130,7 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 5. Proveedores
+      // 6. Proveedores
       await db.execute('''
         CREATE TABLE proveedores (
           prov_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -117,7 +147,7 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 6. Productos
+      // 7. Productos
       await db.execute('''
         CREATE TABLE productos (
           prod_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -138,7 +168,7 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 7. Variantes
+      // 8. Variantes
       await db.execute('''
         CREATE TABLE variantes (
           var_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -156,7 +186,7 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 8. Relación producto-proveedor
+      // 9. Relación producto-proveedor
       await db.execute('''
         CREATE TABLE producto_proveedor (
           prov_prod_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -172,7 +202,7 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 9. Clientes
+      // 10. Clientes
       await db.execute('''
         CREATE TABLE clientes (
           cliente_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -190,7 +220,7 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 10. Ventas
+      // 11. Ventas
       await db.execute('''
         CREATE TABLE ventas (
           venta_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -207,7 +237,7 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 11. Detalle de venta
+      // 12. Detalle de venta
       await db.execute('''
         CREATE TABLE venta_detalle (
           venta_det_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -226,7 +256,7 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 12. Créditos
+      // 13. Créditos
       await db.execute('''
         CREATE TABLE creditos (
           cred_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -246,7 +276,7 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 13. Pagos a crédito
+      // 14. Pagos a crédito
       await db.execute('''
         CREATE TABLE pagos_credito (
           pago_cred_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -260,7 +290,7 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 14. Pedidos
+      // 15. Pedidos
       await db.execute('''
         CREATE TABLE pedidos (
           pedido_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -284,7 +314,7 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 15. Detalle de pedido
+      // 16. Detalle de pedido
       await db.execute('''
         CREATE TABLE pedido_detalle (
           pedido_det_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -301,7 +331,7 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 16. Cuentas
+      // 17. Cuentas
       await db.execute('''
         CREATE TABLE cuentas (
           cuenta_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -315,7 +345,7 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 17. Movimientos financieros
+      // 18. Movimientos financieros
       await db.execute('''
         CREATE TABLE movimientos_financieros (
           mov_fin_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -336,7 +366,7 @@ Future<Database> abrirBaseDeDatos() async {
         )
       ''');
 
-      // 18. Categorías de gasto
+      // 19. Categorías de gasto
       await db.execute('''
         CREATE TABLE categorias_gasto (
           cat_gasto_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -344,29 +374,6 @@ Future<Database> abrirBaseDeDatos() async {
           cat_gasto_nombre TEXT NOT NULL,
           FOREIGN KEY (cat_gasto_negocio_id)
             REFERENCES negocios(negocio_id)
-        )
-      ''');
-
-      // 19. Empleados
-      await db.execute('''
-        CREATE TABLE empleados (
-          empleado_id INTEGER PRIMARY KEY AUTOINCREMENT,
-          empleado_negocio_id INTEGER NOT NULL,
-          empleado_usuario_id INTEGER,
-          empleado_nombre TEXT NOT NULL,
-          empleado_apellido_paterno TEXT,
-          empleado_apellido_materno TEXT,
-          empleado_puesto TEXT NOT NULL,
-          empleado_sueldo_base REAL NOT NULL,
-          empleado_periodicidad_pago TEXT NOT NULL
-            CHECK (empleado_periodicidad_pago IN (
-              'semanal', 'quincenal', 'mensual'
-            )),
-          empleado_activo INTEGER NOT NULL DEFAULT 1,
-          FOREIGN KEY (empleado_negocio_id)
-            REFERENCES negocios(negocio_id),
-          FOREIGN KEY (empleado_usuario_id)
-            REFERENCES usuarios(usuario_id)
         )
       ''');
 
@@ -378,6 +385,9 @@ Future<Database> abrirBaseDeDatos() async {
           nomina_monto_pagado REAL NOT NULL,
           nomina_fecha_pago TEXT NOT NULL,
           nomina_concepto TEXT,
+          nomina_metodo_pago TEXT NOT NULL DEFAULT 'efectivo',
+          nomina_cuenta TEXT,
+          nomina_referencia TEXT,
           FOREIGN KEY (nomina_empleado_id)
             REFERENCES empleados(empleado_id)
         )
@@ -411,6 +421,9 @@ Future<Database> abrirBaseDeDatos() async {
           permiso_registrar_pagos INTEGER NOT NULL DEFAULT 0,
           permiso_consultar_clientes INTEGER NOT NULL DEFAULT 0,
           permiso_registrar_pedidos INTEGER NOT NULL DEFAULT 0,
+          permiso_atender_clientes INTEGER NOT NULL DEFAULT 0,
+          permiso_autorizar_creditos INTEGER NOT NULL DEFAULT 0,
+          permiso_consultar_reportes INTEGER NOT NULL DEFAULT 0,
           UNIQUE (permiso_usuario_id, permiso_negocio_id),
           FOREIGN KEY (permiso_usuario_id)
             REFERENCES usuarios(usuario_id),
@@ -420,10 +433,9 @@ Future<Database> abrirBaseDeDatos() async {
       ''');
     },
 
-    // MIGRACIÓN DE VERSIONES ANTERIORES A VERSIÓN 4
     onUpgrade: (db, oldVersion, newVersion) async {
+      // MIGRACIÓN A VERSIÓN 4
       if (oldVersion < 4) {
-        // Crear roles si no existen.
         await db.execute('''
           CREATE TABLE IF NOT EXISTS roles (
             rol_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -432,7 +444,6 @@ Future<Database> abrirBaseDeDatos() async {
           )
         ''');
 
-        // Mantener los identificadores de roles existentes.
         await db.insert('roles', {
           'rol_id': 1,
           'rol_nombre': 'admin',
@@ -445,27 +456,20 @@ Future<Database> abrirBaseDeDatos() async {
           'rol_descripcion': 'Empleado del negocio',
         }, conflictAlgorithm: ConflictAlgorithm.ignore);
 
-        // Obtener columnas actuales sin asumir que todas existen.
         Future<bool> existeColumna(String tabla, String columna) async {
           final columnas = await db.rawQuery('PRAGMA table_info($tabla)');
-
-          return columnas.any(
-            (columnaActual) => columnaActual['name'] == columna,
-          );
+          return columnas.any((c) => c['name'] == columna);
         }
 
-        // Completar columnas de usuarios.
         if (!await existeColumna('usuarios', 'usuario_nombre')) {
           await db.execute('''
-            ALTER TABLE usuarios
-            ADD COLUMN usuario_nombre TEXT
+            ALTER TABLE usuarios ADD COLUMN usuario_nombre TEXT
           ''');
         }
 
         if (!await existeColumna('usuarios', 'usuario_apellido')) {
           await db.execute('''
-            ALTER TABLE usuarios
-            ADD COLUMN usuario_apellido TEXT
+            ALTER TABLE usuarios ADD COLUMN usuario_apellido TEXT
           ''');
 
           if (await existeColumna('usuarios', 'usuario_apellido_paterno')) {
@@ -478,15 +482,13 @@ Future<Database> abrirBaseDeDatos() async {
 
         if (!await existeColumna('usuarios', 'usuario_nombre_usuario')) {
           await db.execute('''
-            ALTER TABLE usuarios
-            ADD COLUMN usuario_nombre_usuario TEXT
+            ALTER TABLE usuarios ADD COLUMN usuario_nombre_usuario TEXT
           ''');
         }
 
         if (!await existeColumna('usuarios', 'usuario_apellido_materno')) {
           await db.execute('''
-            ALTER TABLE usuarios
-            ADD COLUMN usuario_apellido_materno TEXT
+            ALTER TABLE usuarios ADD COLUMN usuario_apellido_materno TEXT
           ''');
         }
 
@@ -500,9 +502,8 @@ Future<Database> abrirBaseDeDatos() async {
             await db.execute('''
               UPDATE usuarios
               SET rol_id = CASE
-                WHEN LOWER(usuario_rol) IN (
-                  'admin', 'administrador'
-                ) THEN 1
+                WHEN LOWER(usuario_rol) IN ('admin', 'administrador')
+                  THEN 1
                 ELSE 2
               END
             ''');
@@ -517,7 +518,6 @@ Future<Database> abrirBaseDeDatos() async {
           ''');
         }
 
-        // Completar columnas de negocios.
         if (!await existeColumna('negocios', 'negocio_propietario_id')) {
           await db.execute('''
             ALTER TABLE negocios
@@ -528,12 +528,10 @@ Future<Database> abrirBaseDeDatos() async {
 
         if (!await existeColumna('negocios', 'negocio_logo')) {
           await db.execute('''
-            ALTER TABLE negocios
-            ADD COLUMN negocio_logo TEXT
+            ALTER TABLE negocios ADD COLUMN negocio_logo TEXT
           ''');
         }
 
-        // Crear permisos sin duplicar una tabla existente.
         await db.execute('''
           CREATE TABLE IF NOT EXISTS permisos_usuario (
             permiso_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -551,28 +549,102 @@ Future<Database> abrirBaseDeDatos() async {
           )
         ''');
       }
+
+      // MIGRACIÓN A VERSIÓN 5
       if (oldVersion < 5) {
         await db.execute('''
-    CREATE UNIQUE INDEX IF NOT EXISTS
-    idx_usuarios_correo_normalizado
-    ON usuarios(LOWER(TRIM(usuario_correo)))
-  ''');
+          CREATE UNIQUE INDEX IF NOT EXISTS
+          idx_usuarios_correo_normalizado
+          ON usuarios(LOWER(TRIM(usuario_correo)))
+        ''');
       }
 
+      // MIGRACIÓN A VERSIÓN 7
       if (oldVersion < 7) {
         final columnas = await db.rawQuery('PRAGMA table_info(usuarios)');
 
         final existeTelefono = columnas.any(
-          (columna) => columna['name'] == 'usuario_telefono',
+          (c) => c['name'] == 'usuario_telefono',
         );
 
         if (!existeTelefono) {
           await db.execute('''
-      ALTER TABLE usuarios
-      ADD COLUMN usuario_telefono TEXT
-    ''');
+            ALTER TABLE usuarios
+            ADD COLUMN usuario_telefono TEXT
+          ''');
+        }
+      }
+
+      // MIGRACIÓN A VERSIÓN 8: DATOS Y PERMISOS DE EMPLEADOS
+      if (oldVersion < 8) {
+        Future<bool> existeColumna(String tabla, String columna) async {
+          final columnas = await db.rawQuery('PRAGMA table_info($tabla)');
+          return columnas.any((c) => c['name'] == columna);
+        }
+
+        final columnasEmpleado = {
+          'empleado_telefono': 'TEXT',
+          'empleado_direccion': 'TEXT',
+          'empleado_turno': 'TEXT',
+          'empleado_contacto_emergencia': 'TEXT',
+        };
+
+        for (final entrada in columnasEmpleado.entries) {
+          if (!await existeColumna('empleados', entrada.key)) {
+            await db.execute('''
+              ALTER TABLE empleados
+              ADD COLUMN ${entrada.key} ${entrada.value}
+            ''');
+          }
+        }
+
+        final columnasPermisos = {
+          'permiso_atender_clientes': 'INTEGER NOT NULL DEFAULT 0',
+          'permiso_autorizar_creditos': 'INTEGER NOT NULL DEFAULT 0',
+          'permiso_consultar_reportes': 'INTEGER NOT NULL DEFAULT 0',
+        };
+
+        for (final entrada in columnasPermisos.entries) {
+          if (!await existeColumna('permisos_usuario', entrada.key)) {
+            await db.execute('''
+              ALTER TABLE permisos_usuario
+              ADD COLUMN ${entrada.key} ${entrada.value}
+            ''');
+          }
+        }
+      }
+
+      // MIGRACIÓN A VERSIÓN 9: DATOS ADICIONALES DE NÓMINA
+      if (oldVersion < 9) {
+        final tablas = await db.rawQuery('''
+          SELECT name FROM sqlite_master
+          WHERE type = 'table' AND name = 'pagos_nomina'
+        ''');
+
+        if (tablas.isNotEmpty) {
+          final columnas = await db.rawQuery('PRAGMA table_info(pagos_nomina)');
+
+          final existentes = columnas.map((c) => c['name']).toSet();
+
+          final nuevasColumnas = {
+            'nomina_metodo_pago': "TEXT NOT NULL DEFAULT 'efectivo'",
+            'nomina_cuenta': 'TEXT',
+            'nomina_referencia': 'TEXT',
+          };
+
+          for (final entrada in nuevasColumnas.entries) {
+            if (!existentes.contains(entrada.key)) {
+              await db.execute('''
+                ALTER TABLE pagos_nomina
+                ADD COLUMN ${entrada.key} ${entrada.value}
+              ''');
+            }
+          }
         }
       }
     },
   );
+
+   
+  
 }

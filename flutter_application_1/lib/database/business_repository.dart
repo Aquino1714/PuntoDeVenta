@@ -15,6 +15,40 @@ class BusinessRepository {
     );
   }
 
+  /// Obtiene el negocio asignado a un empleado y verifica que
+  /// tanto su cuenta como su registro laboral estén activos.
+  Future<Map<String, Object?>?> obtenerNegocioEmpleado({
+    required int usuarioId,
+    required int negocioId,
+  }) async {
+    final db = await abrirBaseDeDatos();
+
+    final resultado = await db.rawQuery(
+      '''
+      SELECT
+        negocios.*
+      FROM usuarios
+      INNER JOIN empleados
+        ON empleados.empleado_usuario_id = usuarios.usuario_id
+      INNER JOIN negocios
+        ON negocios.negocio_id = empleados.empleado_negocio_id
+      WHERE usuarios.usuario_id = ?
+        AND usuarios.negocio_id = ?
+        AND usuarios.usuario_activo = 1
+        AND empleados.empleado_activo = 1
+        AND negocios.negocio_activo = 1
+      LIMIT 1
+      ''',
+      [usuarioId, negocioId],
+    );
+
+    if (resultado.isEmpty) {
+      return null;
+    }
+
+    return resultado.first;
+  }
+
   /// Comprueba que el nombre no esté registrado para otro negocio
   /// del mismo administrador.
   Future<void> _validarNombreUnico(

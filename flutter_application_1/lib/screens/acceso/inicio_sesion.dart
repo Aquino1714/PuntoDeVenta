@@ -1,10 +1,14 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../../colors/colors.dart';
 import '../../utils/validators.dart';
 import 'lista_negocios.dart';
 import '../../database/auth_repository.dart';
+import '../../database/business_repository.dart';
+import '../negocio/screen5.dart';
 import '../finanzas/finanzas_cuenta.dart' show estado;
 import '../../database/sesion_usuario.dart';
+import '../../widgets/barra_navegacion.dart' show nombreNegocioActual;
 
 /// Pantalla de inicio de sesión del administrador (dueño del negocio).
 /// Pide correo y contraseña, con opción de mostrar u ocultar la contraseña.
@@ -33,88 +37,147 @@ class _Screen1State extends State<Screen1> {
   /// Pendiente: reemplazarlas por la autenticación real (servidor o servicio
   /// de usuarios); no conviene dejar contraseñas escritas en el código.
 
-
   /// Valida el correo y la contraseña. Si son correctos, abre la lista de
   /// negocios; si no, muestra un aviso sin decir cuál de los dos falló.
-  
-Future<void> _login() async {
-  if (_iniciandoSesion) return;
 
-  final email = _emailController.text.trim().toLowerCase();
-  final password = _passwordController.text;
+  Future<void> _login() async {
+    if (_iniciandoSesion) return;
 
-  if (email.isEmpty || password.isEmpty) {
-    _mostrarAviso('Escribe tu correo y tu contraseña');
-    return;
-  }
+    final email = _emailController.text.trim().toLowerCase();
+    final password = _passwordController.text;
 
-  FocusScope.of(context).unfocus();
-
-  setState(() {
-    _iniciandoSesion = true;
-  });
-
-  try {
-    final usuario = await AuthRepository().iniciarSesion(
-      correo: email,
-      password: password,
-    );
-
-    if (!mounted) return;
-
-    if (usuario == null) {
-      _mostrarAviso('Correo o contraseña incorrectos');
+    if (email.isEmpty || password.isEmpty) {
+      _mostrarAviso('Escribe tu correo y tu contraseña');
       return;
     }
 
-    final usuarioId = usuario['usuario_id'] as int;
-    final nombre = usuario['usuario_nombre']?.toString() ?? '';
-    final apellido =
-        usuario['usuario_apellido_paterno']?.toString() ?? '';
-    final apellidoMaterno =
-        usuario['usuario_apellido_materno']?.toString() ?? '';
+    FocusScope.of(context).unfocus();
 
-    final nombreCompleto = [
-      nombre,
-      apellido,
-      apellidoMaterno,
-    ].where((dato) => dato.isNotEmpty).join(' ');
+    setState(() {
+      _iniciandoSesion = true;
+    });
 
-    final rol = usuario['usuario_rol']?.toString() ??
-        (usuario['rol_id'] == 1 ? 'administrador' : 'empleado');
+    try {
+      final usuario = await AuthRepository().iniciarSesion(
+        correo: email,
+        password: password,
+      );
 
-    SesionUsuario.iniciar(
-      id: usuarioId,
-      nombreUsuario: nombreCompleto,
-      correoUsuario: email,
-      rolUsuario: rol,
-      idNegocio: usuario['negocio_id'] as int?,
-    );
+      if (!mounted) return;
 
-    estado.guardarPerfil(
-      nombreCompleto,
-      email,
-      estado.telefono,
-      rol,
-    );
+      if (usuario == null) {
+        _mostrarAviso('Correo o contraseña incorrectos');
+        return;
+      }
 
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (_) => Screen4(usuarioId: usuarioId),
-      ),
-    );
-  } catch (e) {
-    if (!mounted) return;
-    _mostrarAviso('No se pudo iniciar sesión. Inténtalo nuevamente.');
-  } finally {
-    if (mounted) {
-      setState(() {
-        _iniciandoSesion = false;
-      });
+      final usuarioId = (usuario['usuario_id'] as num).toInt();
+
+      final nombre = usuario['usuario_nombre']?.toString() ?? '';
+      final apellido = usuario['usuario_apellido_paterno']?.toString() ?? '';
+      final apellidoMaterno =
+          usuario['usuario_apellido_materno']?.toString() ?? '';
+
+      final nombreCompleto = [
+        nombre,
+        apellido,
+        apellidoMaterno,
+      ].where((dato) => dato.isNotEmpty).join(' ');
+
+      final rol = usuario['rol_nombre']?.toString() ?? '';
+      final rolNormalizado = rol.trim().toLowerCase();
+
+      final esAdministrador =
+          rolNormalizado == 'admin' || rolNormalizado == 'administrador';
+
+      final esEmpleado = rolNormalizado == 'empleado';
+
+      if (!esAdministrador && !esEmpleado) {
+        _mostrarAviso('El tipo de cuenta no es válido.');
+        return;
+      }
+
+      int? negocioId;
+      String? nombreNegocio;
+
+      // Validar el negocio asignado al empleado antes de iniciar sesión.
+      if (esEmpleado) {
+        negocioId = (usuario['negocio_id'] as num?)?.toInt();
+
+        if (negocioId == null) {
+          _mostrarAviso('Tu cuenta no tiene un negocio asignado.');
+          return;
+        }
+
+        final negocio = await BusinessRepository().obtenerNegocioEmpleado(
+          usuarioId: usuarioId,
+          negocioId: negocioId,
+        );
+
+        debugPrint('PASO 2: Resultado negocio: $negocio');
+
+        if (!mounted) return;
+
+        if (negocio == null) {
+          _mostrarAviso(
+            'Tu cuenta o negocio están inactivos, o no tienes acceso.',
+          );
+          return;
+        }
+
+        nombreNegocio = negocio['negocio_nombre_comercial']?.toString() ?? '';
+
+        if (nombreNegocio.isEmpty) {
+          _mostrarAviso('No se pudo identificar tu negocio.');
+          return;
+        }
+      } else {
+        negocioId = (usuario['negocio_id'] as num?)?.toInt();
+      }
+      debugPrint('PASO 3: Creando sesión para usuario $usuarioId');
+
+      // Crear la sesión después de validar los permisos de acceso.
+      SesionUsuario.iniciar(
+        id: usuarioId,
+        nombreUsuario: nombreCompleto,
+        correoUsuario: email,
+        rolUsuario: rol,
+        idNegocio: negocioId,
+      );
+
+      estado.guardarPerfil(nombreCompleto, email, estado.telefono, rol);
+
+      if (esAdministrador) {
+        debugPrint('PASO 4: Abriendo Screen5: $nombreNegocio');
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => Screen4(usuarioId: usuarioId)),
+        );
+      } else {
+        SesionUsuario.seleccionarNegocio(negocioId!);
+        nombreNegocioActual = nombreNegocio!;
+
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            settings: const RouteSettings(name: '/inicio'),
+            builder: (_) => Screen5(businessName: nombreNegocio!),
+          ),
+        );
+      }
+    } catch (e, stackTrace) {
+      debugPrint('ERROR AL INICIAR SESIÓN: $e');
+      debugPrint('DETALLES: $stackTrace');
+
+      if (!mounted) return;
+      _mostrarAviso('Error al iniciar sesión: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _iniciandoSesion = false;
+        });
+      }
     }
   }
-}
 
   /// Muestra un mensaje breve en la parte inferior de la pantalla.
   void _mostrarAviso(String mensaje) {
@@ -196,7 +259,7 @@ Future<void> _login() async {
               const SizedBox(height: 40),
 
               const Text(
-                '¡Hola de nuevo administrador!',
+                '¡Hola de nuevo!',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 18, color: AppColors.text),
               ),
@@ -274,12 +337,15 @@ Future<void> _login() async {
                     ),
                   ),
                   onPressed: _iniciandoSesion ? null : _login,
-              child: _iniciandoSesion
-                  ? const CircularProgressIndicator(color: Colors.white)
-                  : const Text(
-                      'Iniciar sesión',
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                    ),
+                  child: _iniciandoSesion
+                      ? const CircularProgressIndicator(color: Colors.white)
+                      : const Text(
+                          'Iniciar sesión',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                 ),
               ),
 
@@ -497,7 +563,9 @@ class _EyeButton extends StatelessWidget {
           width: 58,
           height: 58,
           child: Icon(
-            obscured ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+            obscured
+                ? Icons.visibility_off_outlined
+                : Icons.visibility_outlined,
             color: AppColors.primary,
             size: 30,
           ),
@@ -538,8 +606,10 @@ class _RoundedTextField extends StatelessWidget {
       onSubmitted: onSubmitted,
       style: const TextStyle(fontSize: 18),
       decoration: InputDecoration(
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 24,
+          vertical: 20,
+        ),
         enabledBorder: border,
         focusedBorder: border,
         border: border,
