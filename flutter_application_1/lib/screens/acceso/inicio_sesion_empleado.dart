@@ -133,13 +133,16 @@ class _Screen2State extends State<Screen2> {
           builder: (_) => Screen5(businessName: nombreNegocio),
         ),
       );
-    } catch (e, stackTrace) {
-      debugPrint('ERROR LOGIN EMPLEADO: $e');
-      debugPrint('$stackTrace');
-
-      if (!mounted) return;
-      _mostrarAviso('No se pudo iniciar sesión. Inténtalo nuevamente.');
-    } finally {
+    } on CuentaInactivaException catch (e) {
+  if (!mounted) return;
+  _mostrarAviso(e.toString());
+} catch (e, stackTrace) {
+  debugPrint('ERROR LOGIN EMPLEADO: $e');
+  debugPrint('$stackTrace');
+  if (!mounted) return;
+  _mostrarAviso('No se pudo iniciar sesión. Inténtalo nuevamente.');
+}
+    finally {
       if (mounted) {
         setState(() => _iniciandoSesion = false);
       }

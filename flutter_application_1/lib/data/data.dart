@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -6,19 +7,33 @@ import 'package:shared_preferences/shared_preferences.dart';
 String money(double v) {
   final neg = v < 0;
   final parts = v.abs().toStringAsFixed(2).split('.');
-  final entero = parts[0].replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
+  final entero = parts[0].replaceAllMapped(
+    RegExp(r'\B(?=(\d{3})+(?!\d))'),
+    (m) => ',',
+  );
   return '${neg ? '-' : ''}\$$entero.${parts[1]}';
 }
 
 String fmtDate(DateTime d) =>
     '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
 
-String phoneFmt(String p) =>
-    p.length == 10 ? '${p.substring(0, 2)} ${p.substring(2, 6)} ${p.substring(6)}' : p;
+String phoneFmt(String p) => p.length == 10
+    ? '${p.substring(0, 2)} ${p.substring(2, 6)} ${p.substring(6)}'
+    : p;
 
 const meses = [
-  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
-  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
 ];
 
 // ---------- Modelos ----------
@@ -35,9 +50,16 @@ class Movimiento {
 
 class Empleado {
   final int id;
-  String nombre, telefono, correo, direccion, cargo, turno, periodicidad, emergencia;
+  String nombre,
+      telefono,
+      correo,
+      direccion,
+      cargo,
+      turno,
+      periodicidad,
+      emergencia;
   double salario;
-  bool atender, autorizar, reportes;
+  bool atender, autorizar, reportes, activo;
   final List<Periodo> periodos;
   Empleado({
     required this.id,
@@ -53,54 +75,64 @@ class Empleado {
     this.atender = true,
     this.autorizar = true,
     this.reportes = false,
+    this.activo = true,
     List<Periodo>? periodos,
   }) : periodos = periodos ?? [];
 
   String get subtitulo => '$cargo · Turno ${turno.toLowerCase()}';
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'nombre': nombre,
-        'telefono': telefono,
-        'correo': correo,
-        'direccion': direccion,
-        'cargo': cargo,
-        'turno': turno,
-        'periodicidad': periodicidad,
-        'emergencia': emergencia,
-        'salario': salario,
-        'atender': atender,
-        'autorizar': autorizar,
-        'reportes': reportes,
-        'periodos': [
-          for (final p in periodos) {'t': p.titulo, 'e': p.estado}
-        ],
-      };
+    'id': id,
+    'nombre': nombre,
+    'telefono': telefono,
+    'correo': correo,
+    'direccion': direccion,
+    'cargo': cargo,
+    'turno': turno,
+    'periodicidad': periodicidad,
+    'emergencia': emergencia,
+    'salario': salario,
+    'atender': atender,
+    'autorizar': autorizar,
+    'reportes': reportes,
+    'activo': activo,
+    'periodos': [
+      for (final p in periodos) {'t': p.titulo, 'e': p.estado},
+    ],
+  };
 
   factory Empleado.fromJson(Map<String, dynamic> j) => Empleado(
-        id: j['id'] as int,
-        nombre: j['nombre'] as String,
-        telefono: j['telefono'] as String,
-        correo: j['correo'] as String,
-        direccion: (j['direccion'] ?? '') as String,
-        cargo: j['cargo'] as String,
-        turno: j['turno'] as String,
-        periodicidad: (j['periodicidad'] ?? 'Quincenal') as String,
-        emergencia: (j['emergencia'] ?? '') as String,
-        salario: (j['salario'] as num).toDouble(),
-        atender: (j['atender'] ?? true) as bool,
-        autorizar: (j['autorizar'] ?? true) as bool,
-        reportes: (j['reportes'] ?? false) as bool,
-        periodos: [
-          for (final p in (j['periodos'] as List? ?? []))
-            Periodo(p['t'] as String, p['e'] as String)
-        ],
-      );
+    id: j['id'] as int,
+    nombre: j['nombre'] as String,
+    telefono: j['telefono'] as String,
+    correo: j['correo'] as String,
+    direccion: (j['direccion'] ?? '') as String,
+    cargo: j['cargo'] as String,
+    turno: j['turno'] as String,
+    periodicidad: (j['periodicidad'] ?? 'Quincenal') as String,
+    emergencia: (j['emergencia'] ?? '') as String,
+    salario: (j['salario'] as num).toDouble(),
+    atender: (j['atender'] ?? true) as bool,
+    autorizar: (j['autorizar'] ?? true) as bool,
+    reportes: (j['reportes'] ?? false) as bool,
+    activo: (j['activo'] ?? true) as bool,
+    periodos: [
+      for (final p in (j['periodos'] as List? ?? []))
+        Periodo(p['t'] as String, p['e'] as String),
+    ],
+  );
 }
 
 class Cliente {
   final int id;
-  String nombre, apPaterno, apMaterno, telefono, correo, direccion, tipoPago, folio;
+  String nombre,
+      apPaterno,
+      apMaterno,
+      telefono,
+      correo,
+      direccion,
+      tipoPago,
+      folio;
   int plazo;
   double limite, saldo;
   final List<Movimiento> abonos;
@@ -120,54 +152,61 @@ class Cliente {
     this.folio = '',
     List<Movimiento>? abonos,
     List<List<String>>? compras,
-  })  : abonos = abonos ?? [],
-        compras = compras ?? [];
+  }) : abonos = abonos ?? [],
+       compras = compras ?? [];
 
-  String get fullName =>
-      [nombre, apPaterno, apMaterno].where((e) => e.trim().isNotEmpty).join(' ');
+  String get fullName => [
+    nombre,
+    apPaterno,
+    apMaterno,
+  ].where((e) => e.trim().isNotEmpty).join(' ');
   bool get tieneSaldo => saldo > 0;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'nombre': nombre,
-        'apPaterno': apPaterno,
-        'apMaterno': apMaterno,
-        'telefono': telefono,
-        'correo': correo,
-        'direccion': direccion,
-        'tipoPago': tipoPago,
-        'folio': folio,
-        'plazo': plazo,
-        'limite': limite,
-        'saldo': saldo,
-        'abonos': [
-          for (final m in abonos) {'t': m.titulo, 'm': m.monto, 'f': m.fecha}
-        ],
-        'compras': compras,
-      };
+    'id': id,
+    'nombre': nombre,
+    'apPaterno': apPaterno,
+    'apMaterno': apMaterno,
+    'telefono': telefono,
+    'correo': correo,
+    'direccion': direccion,
+    'tipoPago': tipoPago,
+    'folio': folio,
+    'plazo': plazo,
+    'limite': limite,
+    'saldo': saldo,
+    'abonos': [
+      for (final m in abonos) {'t': m.titulo, 'm': m.monto, 'f': m.fecha},
+    ],
+    'compras': compras,
+  };
 
   factory Cliente.fromJson(Map<String, dynamic> j) => Cliente(
-        id: j['id'] as int,
-        nombre: j['nombre'] as String,
-        apPaterno: j['apPaterno'] as String,
-        apMaterno: (j['apMaterno'] ?? '') as String,
-        telefono: j['telefono'] as String,
-        correo: j['correo'] as String,
-        direccion: (j['direccion'] ?? '') as String,
-        tipoPago: (j['tipoPago'] ?? 'Contado') as String,
-        folio: (j['folio'] ?? '') as String,
-        plazo: (j['plazo'] ?? 15) as int,
-        limite: (j['limite'] as num).toDouble(),
-        saldo: (j['saldo'] as num).toDouble(),
-        abonos: [
-          for (final m in (j['abonos'] as List? ?? []))
-            Movimiento(m['t'] as String, (m['m'] as num).toDouble(), m['f'] as String)
-        ],
-        compras: [
-          for (final c in (j['compras'] as List? ?? []))
-            [for (final x in (c as List)) x as String]
-        ],
-      );
+    id: j['id'] as int,
+    nombre: j['nombre'] as String,
+    apPaterno: j['apPaterno'] as String,
+    apMaterno: (j['apMaterno'] ?? '') as String,
+    telefono: j['telefono'] as String,
+    correo: j['correo'] as String,
+    direccion: (j['direccion'] ?? '') as String,
+    tipoPago: (j['tipoPago'] ?? 'Contado') as String,
+    folio: (j['folio'] ?? '') as String,
+    plazo: (j['plazo'] ?? 15) as int,
+    limite: (j['limite'] as num).toDouble(),
+    saldo: (j['saldo'] as num).toDouble(),
+    abonos: [
+      for (final m in (j['abonos'] as List? ?? []))
+        Movimiento(
+          m['t'] as String,
+          (m['m'] as num).toDouble(),
+          m['f'] as String,
+        ),
+    ],
+    compras: [
+      for (final c in (j['compras'] as List? ?? []))
+        [for (final x in (c as List)) x as String],
+    ],
+  );
 }
 
 // ---------- Almacén de datos en memoria ----------
@@ -267,10 +306,18 @@ class AppStore extends ChangeNotifier {
       _next = m['next'] as int;
       empleados
         ..clear()
-        ..addAll((m['empleados'] as List).map((e) => Empleado.fromJson(e as Map<String, dynamic>)));
+        ..addAll(
+          (m['empleados'] as List).map(
+            (e) => Empleado.fromJson(e as Map<String, dynamic>),
+          ),
+        );
       clientes
         ..clear()
-        ..addAll((m['clientes'] as List).map((e) => Cliente.fromJson(e as Map<String, dynamic>)));
+        ..addAll(
+          (m['clientes'] as List).map(
+            (e) => Cliente.fromJson(e as Map<String, dynamic>),
+          ),
+        );
     } catch (_) {
       // Datos dañados: se ignoran y se usan los de ejemplo.
     }
@@ -327,7 +374,12 @@ class AppStore extends ChangeNotifier {
 
   void registrarPago(Empleado e, double monto) {
     e.periodos.insert(
-        0, Periodo('Pago del ${fmtDate(DateTime.now())} · ${money(monto)}', 'Pagada'));
+      0,
+      Periodo(
+        'Pago del ${fmtDate(DateTime.now())} · ${money(monto)}',
+        'Pagada',
+      ),
+    );
     notifyListeners();
   }
 

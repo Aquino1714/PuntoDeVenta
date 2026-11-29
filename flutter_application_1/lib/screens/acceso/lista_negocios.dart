@@ -355,83 +355,121 @@ class _Screen4State extends State<Screen4> {
     );
   }
 
-  Future<void> _showCardMenu(_Business negocio, Offset globalPosition) async {
-    HapticFeedback.mediumImpact();
+ 
+Future<void> _showCardMenu(
+  _Business negocio,
+  Offset globalPosition,
+) async {
+  HapticFeedback.mediumImpact();
 
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+  final overlay =
+      Overlay.of(context).context.findRenderObject() as RenderBox;
 
-    final action = await showMenu<String>(
-      context: context,
-      color: Colors.white,
-      elevation: 6,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      position: RelativeRect.fromRect(
-        Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 0, 0),
-        Offset.zero & overlay.size,
+  final action = await showMenu<String>(
+    context: context,
+    color: Colors.white,
+    elevation: 6,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(20),
+    ),
+    position: RelativeRect.fromRect(
+      Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 0, 0),
+      Offset.zero & overlay.size,
+    ),
+    items: [
+      const PopupMenuItem(
+        value: 'modificar',
+        child: Row(
+          children: [
+            Icon(Icons.edit_outlined, color: AppColors.primary),
+            SizedBox(width: 12),
+            Text('Modificar', style: TextStyle(fontSize: 18)),
+          ],
+        ),
       ),
-      items: const [
-        PopupMenuItem(
-          value: 'modificar',
-          child: Row(
-            children: [
-              Icon(Icons.edit_outlined, color: AppColors.primary),
-              SizedBox(width: 12),
-              Text('Modificar', style: TextStyle(fontSize: 18)),
-            ],
-          ),
+      PopupMenuItem(
+        value: negocio.activo ? 'desactivar' : 'activar',
+        child: Row(
+          children: [
+            Icon(
+              negocio.activo
+                  ? Icons.pause_circle_outline
+                  : Icons.play_circle_outline,
+              color: AppColors.primary,
+            ),
+            const SizedBox(width: 12),
+            Text(
+              negocio.activo ? 'Desactivar' : 'Activar',
+              style: const TextStyle(fontSize: 18),
+            ),
+          ],
         ),
-        PopupMenuItem(
-          value: 'desactivar',
-          child: Row(
-            children: [
-              Icon(Icons.pause_circle_outline, color: AppColors.primary),
-              SizedBox(width: 12),
-              Text('Desactivar', style: TextStyle(fontSize: 18)),
-            ],
-          ),
-        ),
-      ],
-    );
+      ),
+    ],
+  );
 
-    if (!mounted || action == null) return;
+  if (!mounted || action == null) return;
 
-    if (action == 'modificar') {
-      await _openBusinessForm(original: negocio);
-    } else if (action == 'desactivar') {
-      await _confirmDeactivate(negocio);
-    }
+  if (action == 'modificar') {
+    await _openBusinessForm(original: negocio);
+  } else if (action == 'desactivar') {
+    await _confirmDeactivate(negocio);
+  } else if (action == 'activar') {
+    await _openBusinessForm(original: negocio);
+  }
+}
+
+
+  
+Future<void> _confirmDeactivate(_Business negocio) async {
+  if (negocio.esPrincipal) {
+    _showError('El negocio principal no se puede desactivar.');
+    return;
   }
 
-  Future<void> _confirmDeactivate(_Business negocio) async {
-    if (negocio.esPrincipal) {
-      _showError('El negocio principal no se puede desactivar.');
-      return;
-    }
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (_) => _DeactivateDialog(name: negocio.name),
+  );
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (_) => _DeactivateDialog(name: negocio.name),
+  if (confirmed != true || !mounted) return;
+
+  try {
+    // Comprobar si estamos desactivando el negocio seleccionado.
+    final eraSeleccionado = SesionUsuario.negocioId == negocio.id;
+
+    await _businessRepository.desactivarNegocio(
+      negocioId: negocio.id,
+      usuarioId: widget.usuarioId,
     );
 
-    if (confirmed != true || !mounted) return;
+    await _cargarNegocios();
 
-    try {
-      await _businessRepository.desactivarNegocio(
-        negocioId: negocio.id,
-        usuarioId: widget.usuarioId,
-      );
+    if (!mounted) return;
 
-      await _cargarNegocios();
+    // Si era el negocio seleccionado, cambiar al siguiente activo.
+    if (eraSeleccionado) {
+      if (_negociosActivos.isNotEmpty) {
+        final siguiente = _negociosActivos.first;
 
-      if (!mounted) return;
-
-      setState(() => _mostrarActivos = false);
-
-      _showNotice(negocio.name, 'se desactivó correctamente');
-    } catch (e) {
-      _showError('No se pudo desactivar el negocio: $e');
+        SesionUsuario.seleccionarNegocio(siguiente.id);
+        nombreNegocioActual = siguiente.name;
+      } else {
+        SesionUsuario.negocioId = null;
+        nombreNegocioActual = '';
+      }
     }
+
+    setState(() => _mostrarActivos = false);
+
+    _showNotice(
+      negocio.name,
+      'se desactivó correctamente',
+    );
+  } catch (e) {
+    _showError('No se pudo desactivar el negocio: $e');
   }
+}
 
   @override
   Widget build(BuildContext context) {

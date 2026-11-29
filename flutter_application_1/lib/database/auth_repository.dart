@@ -4,7 +4,10 @@ import 'database_helper.dart';
 import 'password_hasher.dart';
 
 import 'package:flutter/foundation.dart';
-
+class CuentaInactivaException implements Exception {
+  @override
+  String toString() => 'Tu cuenta está desactivada. Contacta al administrador.';
+}
 class AuthRepository {
   /// Registra un administrador y devuelve su ID.
   Future<int> registrarAdministrador({
@@ -141,17 +144,26 @@ class AuthRepository {
     }
 
     final usuario = resultado.first;
-
-    if (usuario['usuario_activo'] != null && usuario['usuario_activo'] != 1) {
-      return null;
-    }
+    debugPrint('=== DIAGNÓSTICO LOGIN ===');
+    debugPrint('CORREO BUSCADO: $correoLimpio');
+    debugPrint('CORREO EN BD: ${usuario['usuario_correo']}');
+    debugPrint('ID: ${usuario['usuario_id']}');
+    debugPrint('ACTIVO: ${usuario['usuario_activo']}');
+    debugPrint('HASH EXISTE: ${usuario['usuario_password'] != null}');
+    debugPrint('HASH FORMATO: ${(usuario['usuario_password'] as String?)?.split(r'$').first}');
+    debugPrint('========================');
 
     final passwordGuardada = usuario['usuario_password'] as String?;
 
-    if (passwordGuardada == null ||
-        !PasswordHasher.verifyPassword(password, passwordGuardada)) {
-      return null;
-    }
+if (passwordGuardada == null ||
+    !PasswordHasher.verifyPassword(password, passwordGuardada)) {
+  return null;
+}
+
+if (usuario['usuario_activo'] != null &&
+    usuario['usuario_activo'] != 1) {
+  throw CuentaInactivaException();
+}
 
     debugPrint('=== USUARIO AUTENTICADO ===');
     debugPrint('ID: ${usuario['usuario_id']}');
@@ -173,6 +185,7 @@ class AuthRepository {
       whereArgs: [usuarioId],
       limit: 1,
     );
+    debugPrint('RESULTADOS ENCONTRADOS: ${resultado.length}');
 
     if (resultado.isEmpty) {
       return null;

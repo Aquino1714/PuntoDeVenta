@@ -164,13 +164,18 @@ class _Screen1State extends State<Screen1> {
           ),
         );
       }
-    } catch (e, stackTrace) {
-      debugPrint('ERROR AL INICIAR SESIÓN: $e');
-      debugPrint('DETALLES: $stackTrace');
+    } on CuentaInactivaException catch (e) {
+  if (!mounted) return;
+  _mostrarAviso(e.toString());
+} catch (e, stackTrace) {
+  debugPrint('ERROR AL INICIAR SESIÓN: $e');
+  debugPrint('DETALLES: $stackTrace');
 
-      if (!mounted) return;
-      _mostrarAviso('Error al iniciar sesión: $e');
-    } finally {
+  if (!mounted) return;
+  _mostrarAviso('Error al iniciar sesión: $e');
+}
+    
+    finally {
       if (mounted) {
         setState(() {
           _iniciandoSesion = false;

@@ -1,10 +1,12 @@
+
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
 import '../data/data.dart';
 import '../database/empleado_repository.dart';
 import '../utils/validators.dart';
 import '../widgets/widgets.dart';
-
+import '../colors/colors.dart';
 class NuevoEmpleadoScreen extends StatefulWidget {
   final Empleado? editar;
 
@@ -20,6 +22,25 @@ class _NuevoEmpleadoScreenState extends State<NuevoEmpleadoScreen> {
 
   static const _periodos = ['Semanal', 'Quincenal', 'Mensual'];
 
+  static const _cargos = [
+    'Cajero',
+    'Vendedor',
+    'Encargado',
+    'Gerente',
+    'Supervisor',
+    'Almacenista',
+    'Auxiliar',
+  ];
+
+  static const _turnos = [
+    'Matutino',
+    'Vespertino',
+    'Nocturno',
+    'Mixto',
+  ];
+
+  static const double _salarioMaximo = 100000;
+
   late final Empleado? _emp = widget.editar;
 
   late final _nombre = TextEditingController(text: _emp?.nombre ?? '');
@@ -31,7 +52,9 @@ class _NuevoEmpleadoScreenState extends State<NuevoEmpleadoScreen> {
   late final _salario = TextEditingController(
     text: _emp == null ? '' : _emp.salario.toStringAsFixed(2),
   );
-  late final _emergencia = TextEditingController(text: _emp?.emergencia ?? '');
+  late final _emergencia = TextEditingController(
+    text: _emp?.emergencia ?? '',
+  );
 
   final _password = TextEditingController();
   final _confirmarPassword = TextEditingController();
@@ -42,11 +65,26 @@ class _NuevoEmpleadoScreenState extends State<NuevoEmpleadoScreen> {
             ? 1
             : _periodos.indexOf(_emp.periodicidad));
 
+  late String? _cargoSeleccionado = _cargos.contains(_emp?.cargo)
+      ? _emp?.cargo
+      : null;
+
+  late String? _turnoSeleccionado = _turnos.contains(_emp?.turno)
+      ? _emp?.turno
+      : null;
+
   late bool _atender = _emp?.atender ?? true;
   late bool _autorizar = _emp?.autorizar ?? true;
   late bool _reportes = _emp?.reportes ?? false;
 
   bool _guardando = false;
+
+  static final List<TextInputFormatter> _salarioFormatters = [
+    TextInputFormatter.withFunction((oldValue, newValue) {
+      final valido = RegExp(r'^\d{0,6}(\.\d{0,2})?$');
+      return valido.hasMatch(newValue.text) ? newValue : oldValue;
+    }),
+  ];
 
   @override
   void dispose() {
@@ -103,12 +141,100 @@ class _NuevoEmpleadoScreenState extends State<NuevoEmpleadoScreen> {
     return null;
   }
 
+  String? _validarDireccion(String? valor) {
+    if (valor == null || valor.trim().isEmpty) {
+      return 'Ingresa la dirección del empleado';
+    }
+
+    final texto = valor.trim();
+
+    if (texto.length < 8) {
+      return 'Escribe una dirección más completa';
+    }
+
+    if (texto.length > 150) {
+      return 'Máximo 150 caracteres';
+    }
+
+    final tieneLetras =
+        RegExp(r'[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]').hasMatch(texto);
+    final tieneNumero = RegExp(r'\d').hasMatch(texto);
+    final palabras = texto.split(RegExp(r'\s+'));
+
+    if (!tieneLetras || !tieneNumero || palabras.length < 3) {
+      return 'Indica calle, número exterior y localidad';
+    }
+
+    if (!RegExp(
+      r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9\s.,#\-]+$",
+    ).hasMatch(texto)) {
+      return 'La dirección contiene caracteres no válidos';
+    }
+
+    return null;
+  }
+
+  String? _validarCargo(String? valor) {
+    if (valor == null || !_cargos.contains(valor)) {
+      return 'Selecciona un cargo válido';
+    }
+    return null;
+  }
+
+  String? _validarTurno(String? valor) {
+    if (valor == null || !_turnos.contains(valor)) {
+      return 'Selecciona un turno válido';
+    }
+    return null;
+  }
+
+  String? _validarSalario(String? valor) {
+    return V.monto(valor, max: _salarioMaximo);
+  }
+
+  String? _validarEmergencia(String? valor) {
+    if (valor == null || valor.trim().isEmpty) {
+      return null;
+    }
+
+    final texto = valor.trim();
+
+    if (texto.length > 100) {
+      return 'Máximo 100 caracteres';
+    }
+
+    final coincidencia = RegExp(
+      r'^(.+?)\s*[-–]\s*(\d{10})$',
+    ).firstMatch(texto);
+
+    if (coincidencia == null) {
+      return 'Usa el formato: Nombre Apellido - 5512345678';
+    }
+
+    final nombreContacto = coincidencia.group(1)!.trim();
+    final telefonoContacto = coincidencia.group(2)!;
+
+    final errorNombre = V.nombre(nombreContacto);
+    if (errorNombre != null) {
+      return 'Escribe un nombre válido para el contacto';
+    }
+
+    final errorTelefono = V.telefono(telefonoContacto);
+    if (errorTelefono != null) {
+      return 'El teléfono de emergencia debe tener 10 dígitos';
+    }
+
+    return null;
+  }
+
   Future<void> _guardar() async {
     if (_guardando) return;
 
     if (!_form.currentState!.validate()) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Revisa los campos marcados en rojo')),
+        const SnackBar(
+          content: Text('Revisa los campos marcados en rojo'),
+        ),
       );
       return;
     }
@@ -125,8 +251,8 @@ class _NuevoEmpleadoScreenState extends State<NuevoEmpleadoScreen> {
           correo: _correo.text.trim(),
           password: _password.text,
           direccion: _direccion.text.trim(),
-          puesto: _cargo.text.trim(),
-          turno: _turno.text.trim(),
+          puesto: _cargoSeleccionado!,
+          turno: _turnoSeleccionado!,
           sueldoBase: salario,
           periodicidadPago: _periodos[_per].toLowerCase(),
           contactoEmergencia: _emergencia.text.trim(),
@@ -141,8 +267,8 @@ class _NuevoEmpleadoScreenState extends State<NuevoEmpleadoScreen> {
           telefono: _telefono.text.trim(),
           correo: _correo.text.trim(),
           direccion: _direccion.text.trim(),
-          puesto: _cargo.text.trim(),
-          turno: _turno.text.trim(),
+          puesto: _cargoSeleccionado!,
+          turno: _turnoSeleccionado!,
           sueldoBase: salario,
           periodicidadPago: _periodos[_per].toLowerCase(),
           contactoEmergencia: _emergencia.text.trim(),
@@ -165,13 +291,75 @@ class _NuevoEmpleadoScreenState extends State<NuevoEmpleadoScreen> {
 
       final mensaje = e.toString().replaceFirst('Exception: ', '');
 
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(mensaje)));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(mensaje)),
+      );
     } finally {
       if (mounted) {
         setState(() => _guardando = false);
       }
     }
+  }
+
+  Widget _selector({
+    required String etiqueta,
+    required String? valor,
+    required List<String> opciones,
+    required String? Function(String?) validador,
+    required ValueChanged<String?> alCambiar,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            etiqueta,
+            style: const TextStyle(
+              fontSize: 11,
+              color: AppColors.muted,
+            ),
+          ),
+          const SizedBox(height: 4),
+          DropdownButtonFormField<String>(
+            value: valor,
+            isExpanded: true,
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            validator: validador,
+            decoration: InputDecoration(
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 18,
+                vertical: 12,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(30),
+                borderSide: const BorderSide(color: AppColors.border),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(30),
+                borderSide: const BorderSide(
+                  color: AppColors.primary,
+                  width: 1.6,
+                ),
+              ),
+              errorBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(30),
+                borderSide: const BorderSide(color: Colors.red),
+              ),
+            ),
+            hint: const Text('Seleccionar'),
+            items: opciones.map((opcion) {
+              return DropdownMenuItem<String>(
+                value: opcion,
+                child: Text(opcion),
+              );
+            }).toList(),
+            onChanged: alCambiar,
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -238,36 +426,49 @@ class _NuevoEmpleadoScreenState extends State<NuevoEmpleadoScreen> {
               ],
 
               LabeledField(
-                'Dirección',
-                'Calle, número y localidad',
+                'Dirección *',
+                'Calle, número exterior y localidad',
                 controller: _direccion,
+                validator: _validarDireccion,
               ),
 
               const SectionTitle('Datos laborales'),
               FieldRow(
-                LabeledField(
-                  'Cargo *',
-                  'Cajera',
-                  controller: _cargo,
-                  validator: (v) => V.requerido(v, 'Indica el cargo'),
+                _selector(
+                  etiqueta: 'Cargo *',
+                  valor: _cargoSeleccionado,
+                  opciones: _cargos,
+                  validador: _validarCargo,
+                  alCambiar: (valor) {
+                    setState(() {
+                      _cargoSeleccionado = valor;
+                      _cargo.text = valor ?? '';
+                    });
+                  },
                 ),
-                LabeledField(
-                  'Turno *',
-                  'Matutino',
-                  controller: _turno,
-                  validator: (v) => V.requerido(v, 'Indica el turno'),
+                _selector(
+                  etiqueta: 'Turno *',
+                  valor: _turnoSeleccionado,
+                  opciones: _turnos,
+                  validador: _validarTurno,
+                  alCambiar: (valor) {
+                    setState(() {
+                      _turnoSeleccionado = valor;
+                      _turno.text = valor ?? '';
+                    });
+                  },
                 ),
               ),
               LabeledField(
                 'Salario mensual *',
-                '0.00',
+                'Máximo \$100,000.00',
                 controller: _salario,
-                validator: V.monto,
+                validator: _validarSalario,
                 prefixText: '\$ ',
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                inputFormatters: V.amountFormatters,
+                inputFormatters: _salarioFormatters,
               ),
               Segmented(
                 'Periodicidad',
@@ -277,8 +478,9 @@ class _NuevoEmpleadoScreenState extends State<NuevoEmpleadoScreen> {
               ),
               LabeledField(
                 'Contacto de emergencia',
-                'Nombre y teléfono',
+                'Nombre Apellido - 5512345678',
                 controller: _emergencia,
+                validator: _validarEmergencia,
               ),
 
               const SectionTitle('Permisos'),
