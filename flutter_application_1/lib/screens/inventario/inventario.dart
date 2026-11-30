@@ -14,7 +14,7 @@ import 'proveedores.dart' show ProveedoresScreen;
 import '../../database/repositorios.dart';
 
 
-const int _negocioId = 1; // TEMPORAL: luego sale de la sesión
+int get _negocioId => negocioActual;
 
 /// Modelo de un producto del inventario.
 /// Modelo de un producto del inventario.
@@ -151,6 +151,40 @@ class _InventarioScreenState extends State<InventarioScreen> {
 
   final _searchController = TextEditingController();
 
+  @override
+void initState() {
+  super.initState();
+  _cargar();
+}
+
+Future<void> _cargar() async {
+  final productos = await productoRepo.listar(_negocioId);
+  final categorias = await categoriaRepo.listar(_negocioId);
+  final proveedores = await proveedorRepo.listar(_negocioId);
+  final ligas = await productoProveedorRepo.proveedoresPrincipales();
+  if (!mounted) return;
+  // La BD guarda ids; la pantalla muestra nombres
+  final categoriaPorId = {for (final c in categorias) c.id: c.nombre};
+  final proveedorPorId = {for (final p in proveedores) p.id: p.nombre};
+  setState(() {
+    productosGuardados
+      ..clear()
+      ..addAll(productos.map((p) => Producto(
+            id: p.id,
+            nombre: p.nombre,
+            descripcion: p.descripcion ?? '',
+            imagePath: p.imagen,
+            categoria: categoriaPorId[p.categoriaId],
+            proveedor: proveedorPorId[ligas[p.id]],
+            codigoBarras: p.codigoBarras ?? '',
+            precioVenta: p.precioVenta,
+            precioCosto: p.precioCosto,
+            unidades: p.unidades,
+            activo: p.activo,
+          )));
+  });
+}
+
   // Todos los productos (activos e inactivos). El campo `activo` de cada
   // producto decide en qué lista se muestra.
   // TODO: reemplazar estos datos de ejemplo por los reales (base de datos / API).
@@ -228,6 +262,8 @@ Future<ProductoBd> _aBd(Producto p) async {
       }
     }
   }
+
+  
   return ProductoBd(
     id: p.id,
     negocioId: _negocioId,
@@ -243,41 +279,57 @@ Future<ProductoBd> _aBd(Producto p) async {
   );
 }
 //
-
-  Future<void> _registerProduct() async {
-    final nuevo = await showModalBottomSheet<Producto>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _RegisterProductSheet(
-        
-        businessName: widget.businessName,
-      ),
-    );
-
-    if (nuevo == null || !mounted) return;
-
-    final guardado = await productoRepo.guardar(await _aBd(nuevo));
-    if (guardado.unidades > 0) {
-      await _anotarMovimiento(
-        guardado.id!,
-        MovimientoInventario.entrada,
-        guardado.unidades,
-        'Stock inicial',
-      );
+  /// Liga el producto con el proveedor elegido (la pantalla guarda su nombre).
+Future<void> _guardarProveedor(int productoId, String? nombreProveedor) async {
+  int? proveedorId;
+  if (nombreProveedor != null) {
+    final proveedores = await proveedorRepo.listar(_negocioId);
+    for (final p in proveedores) {
+      if (p.nombre == nombreProveedor) {
+        proveedorId = p.id;
+        break;
+      }
     }
-    if (!mounted) return;
-    final conId = nuevo.conId(guardado.id);
-    setState(() {
-      _productos.add(conId);
-      _mostrarActivos = conId.activo;
-      _searchController.clear();
-    });
+  }
+  await productoProveedorRepo.asignar(productoId, proveedorId);
+}
+  Future<void> _registerProduct() async {
+    
+  final nuevo = await showModalBottomSheet<Producto>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => _RegisterProductSheet(
+      businessName: widget.businessName,
+    ),
+  );
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('"${nuevo.nombre}" registrado')),
+  if (nuevo == null || !mounted) return;
+
+  final guardado = await productoRepo.guardar(await _aBd(nuevo));
+  await _guardarProveedor(guardado.id!, nuevo.proveedor);
+
+  if (guardado.unidades > 0) {
+    await _anotarMovimiento(
+      guardado.id!,
+      MovimientoInventario.entrada,
+      guardado.unidades,
+      'Stock inicial',
     );
   }
+
+  if (!mounted) return;
+  final conId = nuevo.conId(guardado.id);
+  setState(() {
+    _productos.add(conId);
+    _mostrarActivos = conId.activo; // para ver de inmediato el producto
+    _searchController.clear();
+  });
+
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text('"${nuevo.nombre}" registrado')),
+  );
+}
 
   /// Menú que aparece al mantener presionada la tarjeta de un producto.
   Future<void> _showProductOptions(Producto producto, Offset position) async {
@@ -342,6 +394,7 @@ Future<ProductoBd> _aBd(Producto p) async {
 
 ////6767
     final guardado = await productoRepo.guardar(await _aBd(editado));
+    await _guardarProveedor(guardado.id!, editado.proveedor);
     final diferencia = editado.unidades - producto.unidades;
     if (diferencia != 0) {
       await _anotarMovimiento(
@@ -379,6 +432,7 @@ Future<ProductoBd> _aBd(Producto p) async {
     if (producto.id != null) {
       await productoRepo.eliminar(producto.id!);
     }
+    await productoProveedorRepo.asignar(producto.id!, null);
     if (!mounted) return;
     setState(() => _productos.remove(producto));
 
@@ -1113,6 +1167,8 @@ Future<void> _cargarCategorias() async {
   if (!mounted) return;
   setState(() => _categoriasOpciones = datos.map((c) => c.nombre).toList());
 }
+
+
 
   bool get _editando => widget.producto != null;
 

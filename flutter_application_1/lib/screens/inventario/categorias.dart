@@ -8,7 +8,7 @@ import '../../database/repositorios.dart';
 import '../../models/categoria.dart';
 
 
-const int _negocioId = 1; // TEMPORAL: luego sale de la sesión
+int get _negocioId => negocioActual;
 class CategoriasScreen extends StatefulWidget {
   /// Nombre del negocio que se muestra en el encabezado.
   final String businessName;

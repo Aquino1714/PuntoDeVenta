@@ -7,7 +7,7 @@ import '../../widgets/sheet_handle.dart';
 import '../../database/repositorios.dart';
 import '../../models/proveedor.dart';
 
-const int _negocioId = 1; // TEMPORAL: luego sale de la sesión
+int get _negocioId => negocioActual;
 
 class ProveedoresScreen extends StatefulWidget {
   /// Nombre del negocio que se muestra en el encabezado.
