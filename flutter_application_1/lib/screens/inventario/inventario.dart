@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../colors/colors.dart';
+import '../../models/producto_bd.dart';
+import '../../models/movimiento_inventario.dart';
 
 import '../../widgets/barra_navegacion.dart';
 import '../../widgets/sheet_handle.dart';
@@ -11,10 +13,13 @@ import 'categorias.dart' show CategoriasScreen;
 import 'proveedores.dart' show ProveedoresScreen;
 import '../../database/repositorios.dart';
 
+
 const int _negocioId = 1; // TEMPORAL: luego sale de la sesión
 
 /// Modelo de un producto del inventario.
+/// Modelo de un producto del inventario.
 class Producto {
+  final int? id; // null mientras no se ha guardado
   final String nombre;
   final String descripcion;
   final String? imagePath; // ruta de la imagen elegida en la galería
@@ -28,6 +33,7 @@ class Producto {
   final bool activo;
 
   const Producto({
+    this.id,
     required this.nombre,
     this.descripcion = '',
     this.imagePath,
@@ -40,6 +46,22 @@ class Producto {
     this.unidades = 1,
     this.activo = true,
   });
+
+  /// Copia del producto con el id que le asignó el repositorio.
+  Producto conId(int? id) => Producto(
+        id: id,
+        nombre: nombre,
+        descripcion: descripcion,
+        imagePath: imagePath,
+        variantes: variantes,
+        categoria: categoria,
+        proveedor: proveedor,
+        codigoBarras: codigoBarras,
+        precioVenta: precioVenta,
+        precioCosto: precioCosto,
+        unidades: unidades,
+        activo: activo,
+      );
 }
 
 // TODO: reemplazar por las opciones reales (base de datos / API).
@@ -113,10 +135,7 @@ const Map<String, Color> _kColoresVariante = {
 /// Inventario con las tarjetas de nueva venta y nuevo pedido (selector
 /// "Buscar producto").
 /// TODO: reemplazar estos datos de ejemplo por los reales (base de datos / API).
-final List<Producto> productosGuardados = [
-  const Producto(nombre: 'Nombre del producto'),
-  const Producto(nombre: 'Producto inactivo', activo: false),
-];
+final List<Producto> productosGuardados = [];
 
 class InventarioScreen extends StatefulWidget {
   /// Nombre del negocio que se muestra en el encabezado.
@@ -179,6 +198,51 @@ class _InventarioScreenState extends State<InventarioScreen> {
       ),
     );
   }
+  Future<void> _anotarMovimiento(
+  int productoId,
+  String tipo,
+  int cantidad,
+  String motivo,
+) async {
+  await movimientoRepo.registrar(MovimientoInventario(
+    negocioId: _negocioId,
+    productoId: productoId,
+    tipo: tipo,
+    cantidad: cantidad,
+    motivo: motivo,
+    fecha: DateTime.now(),
+  ));
+  // temporal para prueba en terminal
+  print('MOVIMIENTO $tipo $cantidad (producto $productoId): $motivo');
+}
+  /// convierte el producto de la pantalla en el modelo d.
+Future<ProductoBd> _aBd(Producto p) async {
+  // la pantalla guarda la categoría como nombre; la nase de datoslo  necesita su id.
+  int? categoriaId;
+  if (p.categoria != null) {
+    final categorias = await categoriaRepo.listar(_negocioId);
+    for (final c in categorias) {
+      if (c.nombre == p.categoria) {
+        categoriaId = c.id;
+        break;
+      }
+    }
+  }
+  return ProductoBd(
+    id: p.id,
+    negocioId: _negocioId,
+    categoriaId: categoriaId,
+    nombre: p.nombre,
+    descripcion: p.descripcion,
+    imagen: p.imagePath,
+    codigoBarras: p.codigoBarras,
+    precioVenta: p.precioVenta,
+    precioCosto: p.precioCosto,
+    unidades: p.unidades,
+    activo: p.activo,
+  );
+}
+//
 
   Future<void> _registerProduct() async {
     final nuevo = await showModalBottomSheet<Producto>(
@@ -193,9 +257,20 @@ class _InventarioScreenState extends State<InventarioScreen> {
 
     if (nuevo == null || !mounted) return;
 
+    final guardado = await productoRepo.guardar(await _aBd(nuevo));
+    if (guardado.unidades > 0) {
+      await _anotarMovimiento(
+        guardado.id!,
+        MovimientoInventario.entrada,
+        guardado.unidades,
+        'Stock inicial',
+      );
+    }
+    if (!mounted) return;
+    final conId = nuevo.conId(guardado.id);
     setState(() {
-      _productos.add(nuevo);
-      _mostrarActivos = nuevo.activo; // para ver de inmediato el producto
+      _productos.add(conId);
+      _mostrarActivos = conId.activo;
       _searchController.clear();
     });
 
@@ -265,6 +340,19 @@ class _InventarioScreenState extends State<InventarioScreen> {
 
     if (editado == null || !mounted) return;
 
+////6767
+    final guardado = await productoRepo.guardar(await _aBd(editado));
+    final diferencia = editado.unidades - producto.unidades;
+    if (diferencia != 0) {
+      await _anotarMovimiento(
+        guardado.id!,
+        MovimientoInventario.ajuste,
+        diferencia,
+        'Ajuste manual desde inventario',
+      );
+    }
+    if (!mounted) return;
+
     // TODO: además de la lista en pantalla, actualizar el producto en tu
     // base de datos / API.
     final index = _productos.indexOf(producto);
@@ -288,8 +376,10 @@ class _InventarioScreenState extends State<InventarioScreen> {
 
     if (confirmar != true || !mounted) return;
 
-    // TODO: además de la lista en pantalla, eliminar el producto de tu
-    // base de datos / API.
+    if (producto.id != null) {
+      await productoRepo.eliminar(producto.id!);
+    }
+    if (!mounted) return;
     setState(() => _productos.remove(producto));
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -1125,6 +1215,7 @@ Future<void> _cargarCategorias() async {
 
     Navigator.of(context).pop(
       Producto(
+        id: widget.producto?.id,
         nombre: nombre,
         descripcion: _descripcionController.text.trim(),
         imagePath: _imagePath,
