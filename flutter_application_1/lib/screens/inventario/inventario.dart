@@ -9,6 +9,9 @@ import '../../widgets/barra_navegacion.dart';
 import '../../widgets/sheet_handle.dart';
 import 'categorias.dart' show CategoriasScreen;
 import 'proveedores.dart' show ProveedoresScreen;
+import '../../database/repositorios.dart';
+
+const int _negocioId = 1; // TEMPORAL: luego sale de la sesión
 
 /// Modelo de un producto del inventario.
 class Producto {
@@ -103,8 +106,8 @@ const Map<String, Color> _kColoresVariante = {
   'Gris': Color(0xFF8E8E93),
   'Café': Color(0xFF8B5E3C),
 };
-const List<String> _kCategorias = ['Opciones de categorías'];
-const List<String> _kProveedores = ['Opciones de proveedores'];
+
+// const List<String> _kProveedores = ['Opciones de proveedores'];
 
 /// Productos guardados en el programa. Los comparte la pantalla de
 /// Inventario con las tarjetas de nueva venta y nuevo pedido (selector
@@ -183,6 +186,7 @@ class _InventarioScreenState extends State<InventarioScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _RegisterProductSheet(
+        
         businessName: widget.businessName,
       ),
     );
@@ -996,11 +1000,37 @@ class _RegisterProductSheetState
   bool _activo = true;
   String? _errorNombre;
 
+  List<String> _categoriasOpciones = [];
+
+// Si estás editando un producto, su categoría actual siempre aparece en la lista
+List<String> _proveedoresOpciones = [];
+
+// Si estás editando un producto, su proveedor actual siempre aparece en la lista
+List<String> get _opcionesProveedor =>
+    {..._proveedoresOpciones, if (_proveedor != null) _proveedor!}.toList();
+
+Future<void> _cargarProveedores() async {
+  final datos = await proveedorRepo.listar(_negocioId);
+  if (!mounted) return;
+  setState(() => _proveedoresOpciones =
+      datos.where((p) => p.activo).map((p) => p.nombre).toList());
+}
+List<String> get _opcionesCategoria =>
+    {..._categoriasOpciones, if (_categoria != null) _categoria!}.toList();
+
+Future<void> _cargarCategorias() async {
+  final datos = await categoriaRepo.listar(_negocioId);
+  if (!mounted) return;
+  setState(() => _categoriasOpciones = datos.map((c) => c.nombre).toList());
+}
+
   bool get _editando => widget.producto != null;
 
   @override
   void initState() {
     super.initState();
+    _cargarCategorias();
+    _cargarProveedores();
 
     // Al tocar el cuadro de unidades se selecciona todo para escribir rápido;
     // al salir, si quedó vacío o en 0, vuelve a 1.
@@ -1415,7 +1445,7 @@ class _RegisterProductSheetState
                 _dropdown(
                   hint: 'Opciones de categorías',
                   value: _categoria,
-                  opciones: _kCategorias,
+                  opciones: _opcionesCategoria,   // antes: _kCategorias
                   onChanged: (v) => setState(() => _categoria = v),
                 ),
 
@@ -1427,7 +1457,7 @@ class _RegisterProductSheetState
                 _dropdown(
                   hint: 'Opciones de proveedores',
                   value: _proveedor,
-                  opciones: _kProveedores,
+                  opciones: _opcionesProveedor,   // antes: _kProveedores
                   onChanged: (v) => setState(() => _proveedor = v),
                 ),
 
