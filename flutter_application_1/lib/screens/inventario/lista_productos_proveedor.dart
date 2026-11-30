@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../colors/colors.dart';
 
 import '../../widgets/barra_navegacion.dart';
+import '../../database/repositorios.dart';
 
 /// Pantalla que muestra los productos de un proveedor, con buscador
 /// por nombre y tarjetas con foto, nombre y stock. Incluye la barra
@@ -10,9 +11,13 @@ class ListaProductosProveedorScreen extends StatefulWidget {
   /// Nombre del negocio que se muestra en el encabezado.
   final String businessName;
 
+  /// Proveedor del que se muestran los productos.
+  final int? proveedorId;
+
   const ListaProductosProveedorScreen({
     super.key,
     this.businessName = 'Nombre del negocio',
+    this.proveedorId,
   });
 
   @override
@@ -27,9 +32,29 @@ class _ListaProductosProveedorScreenState
 
   /// Productos de ejemplo. Pendiente: reemplazar por los productos reales
   /// del proveedor (base de datos o API).
-  final List<_Product> _productos = [
-    _Product(name: 'Nombre del producto', stock: 0),
-  ];
+  final List<_Product> _productos = [];
+
+@override
+void initState() {
+  super.initState();
+  _cargar();
+}
+
+Future<void> _cargar() async {
+  final id = widget.proveedorId;
+  if (id == null) return;
+  // Qué productos están ligados a este proveedor, y luego sus datos
+  final ids = await productoProveedorRepo.productoIdsDe(id);
+  final todos = await productoRepo.listar(negocioActual);
+  if (!mounted) return;
+  setState(() {
+    _productos
+      ..clear()
+      ..addAll(todos
+          .where((p) => ids.contains(p.id))
+          .map((p) => _Product(name: p.nombre, stock: p.unidades)));
+  });
+}
 
   /// Productos que coinciden con el texto buscado (sin importar
   /// mayúsculas). Si no hay búsqueda, devuelve todos.
