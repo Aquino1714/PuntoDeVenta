@@ -4,7 +4,11 @@ import '../../colors/colors.dart';
 
 import '../../widgets/barra_navegacion.dart';
 import '../../widgets/sheet_handle.dart';
+import '../../database/repositorios.dart';
+import '../../models/categoria.dart';
 
+
+int get _negocioId => negocioActual;
 class CategoriasScreen extends StatefulWidget {
   /// Nombre del negocio que se muestra en el encabezado.
   final String businessName;
@@ -21,16 +25,33 @@ class _CategoriasScreenState extends State<CategoriasScreen> {
 
   // TODO: reemplazar estos datos de ejemplo por las categorías reales
   // (base de datos / API).
-  final List<_Category> _categorias = [
-    _Category(
-      name: 'Nombre de la categoría',
-      description: 'Descripción de la categoría',
-    ),
-    _Category(
-      name: 'Nombre de la categoría 2',
-      description: 'Descripción de la categoría',
-    ),
-  ];
+ final List<_Category> _categorias = [];
+
+ @override
+void initState() {
+  super.initState();
+  _cargar();
+}
+
+Future<void> _cargar() async {
+  final datos = await categoriaRepo.listar(_negocioId);
+  if (!mounted) return;
+  setState(() {
+    _categorias
+      ..clear()
+      ..addAll(datos.map((c) => _Category(
+            id: c.id,
+            name: c.nombre,
+            description: c.descripcion ?? '',
+          )));
+  });
+}
+
+
+
+
+
+
 
   List<_Category> get _filtered {
     final q = _query.trim().toLowerCase();
@@ -47,36 +68,41 @@ class _CategoriasScreenState extends State<CategoriasScreen> {
   /// Abre la tarjeta de categoría. Si [original] es null registra una
   /// categoría nueva; si no, abre la misma tarjeta con sus datos para
   /// modificarla.
-  Future<void> _openCategoryForm({_Category? original}) async {
-    final result = await showModalBottomSheet<Map<String, String>>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _NewCategorySheet(initial: original),
-    );
+ Future<void> _openCategoryForm({_Category? original}) async {
+  final result = await showModalBottomSheet<Map<String, String>>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => _NewCategorySheet(initial: original),
+  );
+  if (result == null || !mounted) return; // el usuario cerró la tarjeta
 
-    if (result == null || !mounted) return; // el usuario cerró la tarjeta
+  final guardada = await categoriaRepo.guardar(Categoria(
+    id: original?.id,
+    negocioId: _negocioId,
+    nombre: result['nombre']!,
+    descripcion: result['descripcion'] ?? '',
+  ));
+  if (!mounted) return;
+  final categoria = _Category(
+    id: guardada.id,
+    name: guardada.nombre,
+    description: guardada.descripcion ?? '',
+  );
 
-    final categoria = _Category(
-      name: result['nombre']!,
-      description: result['descripcion'] ?? '',
-    );
-
-    // TODO: además de la lista en pantalla, guardar / actualizar la categoría
-    // en tu base de datos / API.
-    setState(() {
-      if (original == null) {
-        _categorias.add(categoria);
+  setState(() {
+    if (original == null) {
+      _categorias.add(categoria);
+    } else {
+      final index = _categorias.indexOf(original);
+      if (index != -1) {
+        _categorias[index] = categoria; // conserva la posición
       } else {
-        final index = _categorias.indexOf(original);
-        if (index != -1) {
-          _categorias[index] = categoria; // conserva la posición
-        } else {
-          _categorias.add(categoria);
-        }
+        _categorias.add(categoria);
       }
-    });
-  }
+    }
+  });
+}
 
   // ---------- Menú al mantener presionada una tarjeta ----------
 
@@ -137,9 +163,16 @@ class _CategoriasScreenState extends State<CategoriasScreen> {
 
     if (confirmed != true || !mounted) return;
 
-    // TODO: eliminar la categoría de tu base de datos / API
-    setState(() => _categorias.remove(categoria));
+    if (categoria.id != null) {
+  await categoriaRepo.eliminar(categoria.id!);
+}
+if (!mounted) return;
+setState(() => _categorias.remove(categoria));
   }
+
+
+
+
 
   int _navIndex = 2;
 
@@ -293,10 +326,11 @@ class _CategoriasScreenState extends State<CategoriasScreen> {
 // ---------------------------------------------------------------------------
 
 class _Category {
+  final int? id; // null mientras no se ha guardado
   final String name;
   final String description;
-
   const _Category({
+    this.id,
     required this.name,
     required this.description,
   });

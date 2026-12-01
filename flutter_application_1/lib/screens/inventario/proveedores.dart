@@ -4,6 +4,10 @@ import '../../colors/colors.dart';
 
 import '../../widgets/barra_navegacion.dart';
 import '../../widgets/sheet_handle.dart';
+import '../../database/repositorios.dart';
+import '../../models/proveedor.dart';
+
+int get _negocioId => negocioActual;
 
 class ProveedoresScreen extends StatefulWidget {
   /// Nombre del negocio que se muestra en el encabezado.
@@ -21,33 +25,54 @@ class _ProveedoresScreenState extends State<ProveedoresScreen> {
 
   // TODO: reemplazar estos datos de ejemplo por los proveedores reales
   // (base de datos / API).
-  final List<_Supplier> _proveedores = [
-    _Supplier(
-      name: 'Nombre del proveedor',
-      phone: 'Teléfono del proveedor',
-      email: 'Correo del proveedor',
-      address: 'Dirección del proveedor',
-      paymentTerm: 'Pago al contado',
-      active: true,
-    ),
-    _Supplier(
-      name: 'Nombre del proveedor',
-      phone: 'Teléfono del proveedor',
-      email: 'Correo del proveedor',
-      address: 'Dirección del proveedor',
-      paymentTerm: 'Pago al contado',
-      active: false,
-    ),
-  ];
+  final List<_Supplier> _proveedores = [];
 
-  List<_Supplier> get _filtered {
-    final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return _proveedores;
-    return _proveedores
-        .where((p) =>
-            p.name.toLowerCase().contains(q) || p.phone.toLowerCase().contains(q))
-        .toList();
-  }
+@override
+void initState() {
+  super.initState();
+  _cargar();
+}
+
+Future<void> _cargar() async {
+  final datos = await proveedorRepo.listar(_negocioId);
+  if (!mounted) return;
+  setState(() {
+    _proveedores
+      ..clear()
+      ..addAll(datos.map((p) => _Supplier(
+            id: p.id,
+            name: p.nombre,
+            phone: p.telefono ?? '',
+            email: p.correo ?? '',
+            address: p.direccion ?? '',
+            paymentTerm: p.condicionesPago ?? 'Pago al contado',
+            active: p.activo,
+          )));
+  });
+}
+
+// Guarda en el repositorio lo que hay en pantalla (inserta o actualiza)
+Future<void> _guardarEnRepo(_Supplier s) async {
+  final guardado = await proveedorRepo.guardar(Proveedor(
+    id: s.id,
+    negocioId: _negocioId,
+    nombre: s.name,
+    telefono: s.phone,
+    correo: s.email,
+    direccion: s.address,
+    condicionesPago: s.paymentTerm,
+    activo: s.active,
+  ));
+  s.id = guardado.id; // si era nuevo, ahora ya tiene id
+}
+List<_Supplier> get _filtered {
+  final q = _query.trim().toLowerCase();
+  if (q.isEmpty) return _proveedores;
+  return _proveedores
+      .where((p) =>
+          p.name.toLowerCase().contains(q) || p.phone.toLowerCase().contains(q))
+      .toList();
+}
 
   @override
   void dispose() {
@@ -75,17 +100,22 @@ class _ProveedoresScreenState extends State<ProveedoresScreen> {
       supplier.paymentTerm = result['condicionPago'] as String;
       supplier.active = result['activo'] as bool;
     });
+    await _guardarEnRepo(supplier);
   }
 
   void _openSupplier(_Supplier supplier) {
     // TODO: abrir el detalle del proveedor
   }
 
-  void _toggleActive(_Supplier supplier) {
-    // TODO: además del estado en pantalla, actualizar el proveedor en tu
-    // base de datos / API.
-    setState(() => supplier.active = !supplier.active);
-  }
+  // void _toggleActive(_Supplier supplier) {
+  //   // TODO: además del estado en pantalla, actualizar el proveedor en tu
+  //   // base de datos / API.
+  //   setState(() => supplier.active = !supplier.active);
+  // }
+  Future<void> _toggleActive(_Supplier supplier) async {
+  setState(() => supplier.active = !supplier.active);
+  await _guardarEnRepo(supplier);
+}
 
   Future<void> _newSupplier() async {
     final result = await showModalBottomSheet<Map<String, dynamic>>(
@@ -99,18 +129,17 @@ class _ProveedoresScreenState extends State<ProveedoresScreen> {
 
     // TODO: además de la lista en pantalla, guardar el proveedor en tu base
     // de datos / API.
-    setState(() {
-      _proveedores.add(
-        _Supplier(
-          name: result['nombre'] as String,
-          phone: result['telefono'] as String,
-          email: result['correo'] as String,
-          address: result['direccion'] as String,
-          paymentTerm: result['condicionPago'] as String,
-          active: result['activo'] as bool,
-        ),
-      );
-    });
+    final nuevo = _Supplier(
+      name: result['nombre'] as String,
+      phone: result['telefono'] as String,
+      email: result['correo'] as String,
+      address: result['direccion'] as String,
+      paymentTerm: result['condicionPago'] as String,
+      active: result['activo'] as bool,
+    );
+    await _guardarEnRepo(nuevo);
+    if (!mounted) return;
+    setState(() => _proveedores.add(nuevo));
   }
 
   // ---------- Menú al mantener presionada una tarjeta ----------
@@ -172,7 +201,10 @@ class _ProveedoresScreenState extends State<ProveedoresScreen> {
 
     if (confirmed != true || !mounted) return;
 
-    // TODO: eliminar el proveedor de tu base de datos / API
+    if (proveedor.id != null) {
+      await proveedorRepo.eliminar(proveedor.id!);
+    }
+    if (!mounted) return;
     setState(() => _proveedores.remove(proveedor));
   }
 
@@ -338,6 +370,7 @@ const List<String> _kCondicionesPago = [
 // ---------------------------------------------------------------------------
 
 class _Supplier {
+  int? id; // <- nuevo: null mientras no se ha guardado
   String name;
   String phone;
   String email;
@@ -346,6 +379,7 @@ class _Supplier {
   bool active;
 
   _Supplier({
+    this.id, // <- nuevo, opcional
     required this.name,
     required this.phone,
     this.email = '',
