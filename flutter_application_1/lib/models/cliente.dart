@@ -1,3 +1,15 @@
+class AbonoCliente {
+  final String fecha;
+  final String titulo;
+  final double monto;
+
+  const AbonoCliente({
+    required this.fecha,
+    required this.titulo,
+    required this.monto,
+  });
+}
+
 class Cliente {
   final int? clienteId;
   final int clienteNegocioId;
@@ -10,6 +22,14 @@ class Cliente {
   final String? clienteTipoPagoHabitual;
   final bool clienteActivo;
 
+  // Campos enriquecidos desde crédito, pagos y ventas para las screens/fichas
+  final double saldoPendiente;
+  final double limiteCredito;
+  final String folioCredito;
+  final String plazoDias;
+  final List<AbonoCliente> abonos;
+  final List<List<String>> compras;
+
   const Cliente({
     this.clienteId,
     required this.clienteNegocioId,
@@ -21,6 +41,12 @@ class Cliente {
     this.clienteDireccion,
     this.clienteTipoPagoHabitual,
     this.clienteActivo = true,
+    this.saldoPendiente = 0.0,
+    this.limiteCredito = 0.0,
+    this.folioCredito = '',
+    this.plazoDias = '15',
+    this.abonos = const [],
+    this.compras = const [],
   });
 
   String get nombreCompleto {
@@ -31,6 +57,19 @@ class Cliente {
     ].where((e) => e != null && e.trim().isNotEmpty).cast<String>();
     return partes.join(' ');
   }
+
+  // Getters de compatibilidad para las screens existentes
+  int get id => clienteId ?? 0;
+  String get fullName => nombreCompleto;
+  String get telefono => clienteTelefono ?? '';
+  String get correo => clienteCorreo ?? '';
+  String get direccion => clienteDireccion ?? '';
+  String get tipoPago => clienteTipoPagoHabitual ?? 'Contado';
+  double get saldo => saldoPendiente;
+  double get limite => limiteCredito;
+  bool get tieneSaldo => saldoPendiente > 0;
+  String get folio => folioCredito;
+  String get plazo => plazoDias;
 
   factory Cliente.fromMap(Map<String, dynamic> map) {
     return Cliente(
@@ -44,6 +83,10 @@ class Cliente {
       clienteDireccion: map['cliente_direccion'] as String?,
       clienteTipoPagoHabitual: map['cliente_tipo_pago_habitual'] as String?,
       clienteActivo: (map['cliente_activo'] as int? ?? 1) == 1,
+      saldoPendiente: (map['saldo_pendiente'] as num?)?.toDouble() ?? 0.0,
+      limiteCredito: (map['limite_credito'] as num?)?.toDouble() ?? 0.0,
+      folioCredito: map['folio_credito'] as String? ?? '',
+      plazoDias: map['plazo_dias'] as String? ?? '15',
     );
   }
 
@@ -73,6 +116,12 @@ class Cliente {
     String? clienteDireccion,
     String? clienteTipoPagoHabitual,
     bool? clienteActivo,
+    double? saldoPendiente,
+    double? limiteCredito,
+    String? folioCredito,
+    String? plazoDias,
+    List<AbonoCliente>? abonos,
+    List<List<String>>? compras,
   }) {
     return Cliente(
       clienteId: clienteId ?? this.clienteId,
@@ -88,6 +137,12 @@ class Cliente {
       clienteTipoPagoHabitual:
           clienteTipoPagoHabitual ?? this.clienteTipoPagoHabitual,
       clienteActivo: clienteActivo ?? this.clienteActivo,
+      saldoPendiente: saldoPendiente ?? this.saldoPendiente,
+      limiteCredito: limiteCredito ?? this.limiteCredito,
+      folioCredito: folioCredito ?? this.folioCredito,
+      plazoDias: plazoDias ?? this.plazoDias,
+      abonos: abonos ?? this.abonos,
+      compras: compras ?? this.compras,
     );
   }
 }

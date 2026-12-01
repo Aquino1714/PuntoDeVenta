@@ -1,105 +1,66 @@
 import 'package:sqflite/sqflite.dart';
+import '../models/cliente.dart';
 import '../models/pago_credito.dart';
 
 class PagoCreditoRepository {
-  static const String tableName = 'pagos_credito';
   final Future<Database> Function() getDatabase;
 
-  PagoCreditoRepository({required this.getDatabase});
+  const PagoCreditoRepository({required this.getDatabase});
 
-  Future<int> insert(PagoCredito pago) async {
-    final db = await getDatabase();
-    return db.transaction((txn) async {
-      final pagoId = await txn.insert(tableName, pago.toMap());
+  static const String tableName = 'pagos_credito';
 
-      final credRows = await txn.query(
-        'creditos',
-        where: 'cred_id = ?',
-        whereArgs: [pago.pagoCredCreditoId],
-        limit: 1,
-      );
-
-      if (credRows.isNotEmpty) {
-        final montoTotal =
-            (credRows.first['cred_monto_total'] as num?)?.toDouble() ?? 0.0;
-        final abonadoRows = await txn.rawQuery(
-          '''
-          SELECT COALESCE(SUM(pago_cred_monto), 0) AS total_abonado
-          FROM pagos_credito
-          WHERE pago_cred_credito_id = ?
-          ''',
-          [pago.pagoCredCreditoId],
-        );
-        final totalAbonado =
-            (abonadoRows.first['total_abonado'] as num?)?.toDouble() ?? 0.0;
-
-        if (totalAbonado >= montoTotal) {
-          await txn.update(
-            'creditos',
-            {'cred_estado': 'pagado'},
-            where: 'cred_id = ?',
-            whereArgs: [pago.pagoCredCreditoId],
-          );
-        }
-      }
-
-      return pagoId;
-    });
-  }
-
-  Future<List<PagoCredito>> getByCreditoId(int creditoId) async {
+  Future<List<PagoCredito>> getPagosByCredito(int credId) async {
     final db = await getDatabase();
     final rows = await db.query(
       tableName,
-      where: 'pago_cred_credito_id = ?',
-      whereArgs: [creditoId],
-      orderBy: 'pago_cred_fecha DESC, pago_cred_id DESC',
+      where: 'pago_cred_id = ?',
+      whereArgs: [credId],
+      orderBy: 'pago_id DESC',
     );
     return rows.map(PagoCredito.fromMap).toList();
   }
 
-  Future<double> getTotalAbonadoByCreditoId(int creditoId) async {
+  Future<List<AbonoCliente>> getAbonosCliente(int clienteId) async {
     final db = await getDatabase();
-    final rows = await db.rawQuery(
-      '''
-      SELECT COALESCE(SUM(pago_cred_monto), 0) AS total_abonado
-      FROM pagos_credito
-      WHERE pago_cred_credito_id = ?
-      ''',
-      [creditoId],
+    final creditosRows = await db.query(
+      'creditos',
+      where: 'cred_cliente_id = ?',
+      whereArgs: [clienteId],
     );
-    if (rows.isEmpty) return 0.0;
-    return (rows.first['total_abonado'] as num?)?.toDouble() ?? 0.0;
+    final credIds = creditosRows
+        .map((r) => r['cred_id'] as int?)
+        .whereType<int>()
+        .toSet();
+    if (credIds.isEmpty) return const [];
+
+    final pagosRows = await db.query(tableName, orderBy: 'pago_id DESC');
+    return pagosRows
+        .map(PagoCredito.fromMap)
+        .where((p) => credIds.contains(p.pagoCredId))
+        .map((p) => p.toAbonoCliente())
+        .toList();
   }
 
-  Future<PagoCredito?> getById(int id) async {
-    final db = await getDatabase();
-    final rows = await db.query(
-      tableName,
-      where: 'pago_cred_id = ?',
-      whereArgs: [id],
-      limit: 1,
-    );
-    if (rows.isEmpty) return null;
-    return PagoCredito.fromMap(rows.first);
+  Future<double> getTotalAbonado(int credId) async {
+    final pagos = await getPagosByCredito(credId);
+    return pagos.fold<double>(0.0, (sum, p) => sum + p.pagoMonto);
   }
 
-  Future<int> update(PagoCredito pago) async {
+  Future<int> insertPago(PagoCredito pago) async {
     final db = await getDatabase();
-    return db.update(
+    return db.insert(
       tableName,
       pago.toMap(),
-      where: 'pago_cred_id = ?',
-      whereArgs: [pago.pagoCredId],
+      conflictAlgorithm: ConflictAlgorithm.replace,
     );
   }
 
-  Future<int> delete(int id) async {
+  Future<int> deletePago(int pagoId) async {
     final db = await getDatabase();
     return db.delete(
       tableName,
-      where: 'pago_cred_id = ?',
-      whereArgs: [id],
+      where: 'pago_id = ?',
+      whereArgs: [pagoId],
     );
   }
 }

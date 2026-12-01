@@ -19,6 +19,12 @@ class Credito {
     this.credEstado = 'vigente',
   });
 
+  String get folio => credId != null
+      ? '#${credId.toString().padLeft(4, '0')}'
+      : 'V-$credVentaId';
+
+  String get plazoDias => credPlazo == '1_mes' ? '30' : '15';
+
   factory Credito.fromMap(Map<String, dynamic> map) {
     return Credito(
       credId: map['cred_id'] as int?,

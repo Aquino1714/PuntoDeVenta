@@ -1,68 +1,74 @@
 class Venta {
   final int? ventaId;
-  final int ventaNegocioId;
   final int? ventaClienteId;
+  final int? ventaNegocioId;
   final String ventaFecha;
+  final String ventaTipoPago;
   final double ventaTotal;
-  final String ventaMetodoPago;
-  final double ventaMontoPagado;
+  final double ventaDescuento;
+  final String? ventaTitulo;
+  final String? clienteNombre;
 
   const Venta({
     this.ventaId,
-    required this.ventaNegocioId,
     this.ventaClienteId,
+    this.ventaNegocioId,
     required this.ventaFecha,
+    this.ventaTipoPago = 'Contado',
     this.ventaTotal = 0.0,
-    required this.ventaMetodoPago,
-    this.ventaMontoPagado = 0.0,
+    this.ventaDescuento = 0.0,
+    this.ventaTitulo,
+    this.clienteNombre,
   });
-
-  double get saldoPendiente {
-    final diff = ventaTotal - ventaMontoPagado;
-    return diff > 0 ? diff : 0.0;
-  }
 
   factory Venta.fromMap(Map<String, dynamic> map) {
     return Venta(
       ventaId: map['venta_id'] as int?,
-      ventaNegocioId: map['venta_negocio_id'] as int,
       ventaClienteId: map['venta_cliente_id'] as int?,
+      ventaNegocioId: map['venta_negocio_id'] as int?,
       ventaFecha: map['venta_fecha'] as String? ?? '',
+      ventaTipoPago: map['venta_tipo_pago'] as String? ?? 'Contado',
       ventaTotal: (map['venta_total'] as num?)?.toDouble() ?? 0.0,
-      ventaMetodoPago: map['venta_metodo_pago'] as String? ?? '',
-      ventaMontoPagado: (map['venta_monto_pagado'] as num?)?.toDouble() ?? 0.0,
+      ventaDescuento: (map['venta_descuento'] as num?)?.toDouble() ?? 0.0,
+      ventaTitulo: map['venta_titulo'] as String?,
+      clienteNombre: map['cliente_nombre'] as String?,
     );
   }
 
   Map<String, dynamic> toMap() {
     return {
       if (ventaId != null) 'venta_id': ventaId,
-      'venta_negocio_id': ventaNegocioId,
-      'venta_cliente_id': ventaClienteId,
+      if (ventaClienteId != null) 'venta_cliente_id': ventaClienteId,
+      if (ventaNegocioId != null) 'venta_negocio_id': ventaNegocioId,
       'venta_fecha': ventaFecha,
+      'venta_tipo_pago': ventaTipoPago,
       'venta_total': ventaTotal,
-      'venta_metodo_pago': ventaMetodoPago,
-      'venta_monto_pagado': ventaMontoPagado,
+      if (ventaDescuento > 0) 'venta_descuento': ventaDescuento,
+      if (ventaTitulo != null) 'venta_titulo': ventaTitulo,
     };
   }
 
   Venta copyWith({
     int? ventaId,
-    int? ventaNegocioId,
     int? ventaClienteId,
+    int? ventaNegocioId,
     String? ventaFecha,
+    String? ventaTipoPago,
     double? ventaTotal,
-    String? ventaMetodoPago,
-    double? ventaMontoPagado,
+    double? ventaDescuento,
+    String? ventaTitulo,
+    String? clienteNombre,
   }) {
     return Venta(
       ventaId: ventaId ?? this.ventaId,
-      ventaNegocioId: ventaNegocioId ?? this.ventaNegocioId,
       ventaClienteId: ventaClienteId ?? this.ventaClienteId,
+      ventaNegocioId: ventaNegocioId ?? this.ventaNegocioId,
       ventaFecha: ventaFecha ?? this.ventaFecha,
+      ventaTipoPago: ventaTipoPago ?? this.ventaTipoPago,
       ventaTotal: ventaTotal ?? this.ventaTotal,
-      ventaMetodoPago: ventaMetodoPago ?? this.ventaMetodoPago,
-      ventaMontoPagado: ventaMontoPagado ?? this.ventaMontoPagado,
+      ventaDescuento: ventaDescuento ?? this.ventaDescuento,
+      ventaTitulo: ventaTitulo ?? this.ventaTitulo,
+      clienteNombre: clienteNombre ?? this.clienteNombre,
     );
   }
 }

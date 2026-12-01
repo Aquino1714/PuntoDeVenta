@@ -1,82 +1,68 @@
 class PedidoDetalle {
-  final int? pedidoDetId;
-  final int pedidoDetPedidoId;
-  final int pedidoDetProductoId;
-  final int? pedidoDetVarianteId;
-  final int pedidoDetCantidad;
+  final int? detalleId;
+  final int detallePedidoId;
+  final int? detalleProductoId;
+  final String detalleNombreProducto;
+  final int detalleCantidad;
+  final double detallePrecioUnitario;
+  final double detalleSubtotal;
 
   const PedidoDetalle({
-    this.pedidoDetId,
-    required this.pedidoDetPedidoId,
-    required this.pedidoDetProductoId,
-    this.pedidoDetVarianteId,
-    required this.pedidoDetCantidad,
+    this.detalleId,
+    required this.detallePedidoId,
+    this.detalleProductoId,
+    required this.detalleNombreProducto,
+    required this.detalleCantidad,
+    required this.detallePrecioUnitario,
+    required this.detalleSubtotal,
   });
 
   factory PedidoDetalle.fromMap(Map<String, dynamic> map) {
-    int? parseNullableInt(dynamic value) {
-      if (value == null) return null;
-      if (value is int) return value;
-      if (value is num) return value.toInt();
-      return int.tryParse(value.toString());
-    }
-
-    int parseInt(dynamic value, {int fallback = 0}) {
-      return parseNullableInt(value) ?? fallback;
-    }
-
+    final cant = (map['detalle_cantidad'] as num?)?.toInt() ?? 1;
+    final precio = (map['detalle_precio_unitario'] as num?)?.toDouble() ?? 0.0;
     return PedidoDetalle(
-      pedidoDetId: parseNullableInt(map['pedido_det_id']),
-      pedidoDetPedidoId: parseInt(map['pedido_det_pedido_id']),
-      pedidoDetProductoId: parseInt(map['pedido_det_producto_id']),
-      pedidoDetVarianteId: parseNullableInt(map['pedido_det_variante_id']),
-      pedidoDetCantidad: parseInt(map['pedido_det_cantidad']),
+      detalleId: map['detalle_id'] as int?,
+      detallePedidoId: map['detalle_pedido_id'] as int,
+      detalleProductoId: map['detalle_producto_id'] as int?,
+      detalleNombreProducto: map['detalle_nombre_producto'] as String? ?? '',
+      detalleCantidad: cant,
+      detallePrecioUnitario: precio,
+      detalleSubtotal:
+          (map['detalle_subtotal'] as num?)?.toDouble() ?? (cant * precio),
     );
   }
 
   Map<String, dynamic> toMap() {
     return {
-      if (pedidoDetId != null) 'pedido_det_id': pedidoDetId,
-      'pedido_det_pedido_id': pedidoDetPedidoId,
-      'pedido_det_producto_id': pedidoDetProductoId,
-      'pedido_det_variante_id': pedidoDetVarianteId,
-      'pedido_det_cantidad': pedidoDetCantidad,
+      if (detalleId != null) 'detalle_id': detalleId,
+      'detalle_pedido_id': detallePedidoId,
+      if (detalleProductoId != null) 'detalle_producto_id': detalleProductoId,
+      'detalle_nombre_producto': detalleNombreProducto,
+      'detalle_cantidad': detalleCantidad,
+      'detalle_precio_unitario': detallePrecioUnitario,
+      'detalle_subtotal': detalleSubtotal,
     };
   }
 
   PedidoDetalle copyWith({
-    int? pedidoDetId,
-    int? pedidoDetPedidoId,
-    int? pedidoDetProductoId,
-    int? pedidoDetVarianteId,
-    int? pedidoDetCantidad,
+    int? detalleId,
+    int? detallePedidoId,
+    int? detalleProductoId,
+    String? detalleNombreProducto,
+    int? detalleCantidad,
+    double? detallePrecioUnitario,
+    double? detalleSubtotal,
   }) {
     return PedidoDetalle(
-      pedidoDetId: pedidoDetId ?? this.pedidoDetId,
-      pedidoDetPedidoId: pedidoDetPedidoId ?? this.pedidoDetPedidoId,
-      pedidoDetProductoId: pedidoDetProductoId ?? this.pedidoDetProductoId,
-      pedidoDetVarianteId: pedidoDetVarianteId ?? this.pedidoDetVarianteId,
-      pedidoDetCantidad: pedidoDetCantidad ?? this.pedidoDetCantidad,
+      detalleId: detalleId ?? this.detalleId,
+      detallePedidoId: detallePedidoId ?? this.detallePedidoId,
+      detalleProductoId: detalleProductoId ?? this.detalleProductoId,
+      detalleNombreProducto:
+          detalleNombreProducto ?? this.detalleNombreProducto,
+      detalleCantidad: detalleCantidad ?? this.detalleCantidad,
+      detallePrecioUnitario:
+          detallePrecioUnitario ?? this.detallePrecioUnitario,
+      detalleSubtotal: detalleSubtotal ?? this.detalleSubtotal,
     );
   }
-
-  @override
-  bool operator ==(Object other) {
-    if (identical(this, other)) return true;
-    return other is PedidoDetalle &&
-        other.pedidoDetId == pedidoDetId &&
-        other.pedidoDetPedidoId == pedidoDetPedidoId &&
-        other.pedidoDetProductoId == pedidoDetProductoId &&
-        other.pedidoDetVarianteId == pedidoDetVarianteId &&
-        other.pedidoDetCantidad == pedidoDetCantidad;
-  }
-
-  @override
-  int get hashCode => Object.hash(
-        pedidoDetId,
-        pedidoDetPedidoId,
-        pedidoDetProductoId,
-        pedidoDetVarianteId,
-        pedidoDetCantidad,
-      );
 }

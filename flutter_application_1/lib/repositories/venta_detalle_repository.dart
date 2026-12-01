@@ -2,63 +2,50 @@ import 'package:sqflite/sqflite.dart';
 import '../models/venta_detalle.dart';
 
 class VentaDetalleRepository {
-  static const String tableName = 'venta_detalle';
   final Future<Database> Function() getDatabase;
 
-  VentaDetalleRepository({required this.getDatabase});
+  const VentaDetalleRepository({required this.getDatabase});
 
-  Future<int> insert(VentaDetalle detalle) async {
-    final db = await getDatabase();
-    return db.insert(tableName, detalle.toMap());
-  }
+  static const String tableName = 'venta_detalle';
 
-  Future<List<VentaDetalle>> getByVentaId(int ventaId) async {
+  Future<List<VentaDetalle>> getDetallesByVenta(int ventaId) async {
     final db = await getDatabase();
     final rows = await db.query(
       tableName,
-      where: 'venta_det_venta_id = ?',
+      where: 'detalle_venta_id = ?',
       whereArgs: [ventaId],
-      orderBy: 'venta_det_id ASC',
+      orderBy: 'detalle_id ASC',
     );
     return rows.map(VentaDetalle.fromMap).toList();
   }
 
-  Future<VentaDetalle?> getById(int id) async {
+  Future<int> insertDetalle(VentaDetalle detalle) async {
     final db = await getDatabase();
-    final rows = await db.query(
-      tableName,
-      where: 'venta_det_id = ?',
-      whereArgs: [id],
-      limit: 1,
-    );
-    if (rows.isEmpty) return null;
-    return VentaDetalle.fromMap(rows.first);
-  }
-
-  Future<int> update(VentaDetalle detalle) async {
-    final db = await getDatabase();
-    return db.update(
+    return db.insert(
       tableName,
       detalle.toMap(),
-      where: 'venta_det_id = ?',
-      whereArgs: [detalle.ventaDetId],
+      conflictAlgorithm: ConflictAlgorithm.replace,
     );
   }
 
-  Future<int> delete(int id) async {
+  Future<void> insertDetallesBatch(List<VentaDetalle> detalles) async {
     final db = await getDatabase();
-    return db.delete(
-      tableName,
-      where: 'venta_det_id = ?',
-      whereArgs: [id],
-    );
+    final batch = db.batch();
+    for (final d in detalles) {
+      batch.insert(
+        tableName,
+        d.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+    await batch.commit(noResult: true);
   }
 
-  Future<int> deleteByVentaId(int ventaId) async {
+  Future<int> deleteDetallesByVenta(int ventaId) async {
     final db = await getDatabase();
     return db.delete(
       tableName,
-      where: 'venta_det_venta_id = ?',
+      where: 'detalle_venta_id = ?',
       whereArgs: [ventaId],
     );
   }
