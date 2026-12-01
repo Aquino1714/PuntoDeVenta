@@ -322,7 +322,7 @@ class _NuevoEmpleadoScreenState extends State<NuevoEmpleadoScreen> {
           ),
           const SizedBox(height: 4),
           DropdownButtonFormField<String>(
-            value: valor,
+            initialValue: valor,
             isExpanded: true,
             autovalidateMode: AutovalidateMode.onUserInteraction,
             validator: validador,

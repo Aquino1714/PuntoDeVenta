@@ -3,11 +3,10 @@
 // Vive en lib/screens/finanzas/. La app lo usa desde el menú "Más"
 // (FinanzasPage y MiCuentaPage, ver barra_navegacion.dart).
 // ---------------------------------------------------------------
-
-import 'package:material_ui/material_ui.dart';
-
+import 'package:flutter/material.dart';
 import '../acceso/home_screen.dart';
 import '../../database/auth_repository.dart';
+import '../../database/finanzas_repository.dart';
 import '../../database/sesion_usuario.dart';
 import '../../database/business_repository.dart';
 
@@ -79,6 +78,23 @@ String iniciales(String nombre) {
   return (p[0][0] + p[1][0]).toUpperCase();
 }
 
+DateTimeRange _rangoDesdePeriodo(String periodo) {
+  final ahora = DateTime.now();
+  final hoy = DateTime(ahora.year, ahora.month, ahora.day);
+  switch (periodo) {
+    case 'Hoy':
+      return DateTimeRange(start: hoy, end: hoy);
+    case 'Esta semana':
+      final inicioSemana = hoy.subtract(Duration(days: hoy.weekday - 1));
+      return DateTimeRange(start: inicioSemana, end: hoy);
+    case 'Este año':
+      return DateTimeRange(start: DateTime(ahora.year, 1, 1), end: hoy);
+    case 'Este mes':
+    default:
+      return DateTimeRange(start: DateTime(ahora.year, ahora.month, 1), end: hoy);
+  }
+}
+
 // ======================== MODELOS Y ESTADO ========================
 class Movimiento {
   Movimiento(this.titulo, this.subtitulo, this.monto, this.ingreso);
@@ -89,7 +105,8 @@ class Movimiento {
 }
 
 class Cuenta {
-  Cuenta(this.nombre, this.detalle, this.icono, this.saldo);
+  Cuenta(this.id, this.nombre, this.detalle, this.icono, this.saldo);
+  final int id;
   final String nombre;
   final String detalle;
   final IconData icono;
@@ -111,73 +128,133 @@ class AppEstado extends ChangeNotifier {
 
   // Finanzas
   String periodo = 'Este mes';
-  double ingresos = 24780;
-  double egresos = 6330;
+  double ingresos = 0;
+  double egresos = 0;
+  double saldoTotalDb = 0;
 
-  final List<Cuenta> cuentas = [
-    Cuenta('Efectivo', 'Cuenta principal', Icons.attach_money, 7250),
-    Cuenta('Cuenta bancaria', 'Terminación •4821', Icons.credit_card, 11200),
-  ];
+  final FinanzasRepository _finanzasRepo = FinanzasRepository();
 
-  final List<Movimiento> movimientos = [
-    Movimiento('Venta #1048', 'Hoy, 12:35 p. m.', 1250, true),
-    Movimiento('Pago a proveedor', 'Hoy, 10:10 a. m.', 480, false),
-    Movimiento('Abono de cliente', 'Ayer, 4:20 p. m.', 650, true),
-  ];
+  final List<Cuenta> cuentas = [];
+  final List<Movimiento> movimientos = [];
 
-  double get saldoTotal => cuentas.fold(0.0, (s, c) => s + c.saldo);
+  double get saldoTotal =>
+      cuentas.isEmpty ? saldoTotalDb : cuentas.fold(0.0, (s, c) => s + c.saldo);
 
   Cuenta cuentaPorNombre(String n) => cuentas.firstWhere((c) => c.nombre == n);
 
   void cambiarPeriodo(String p) {
     periodo = p;
     notifyListeners();
+    sincronizarFinanzas();
   }
 
-  void registrarIngreso(String concepto, String cuenta, double monto) {
-    cuentaPorNombre(cuenta).saldo += monto;
-    ingresos += monto;
-    movimientos.insert(
-      0,
-      Movimiento(concepto, 'Hoy, ${horaActual()}', monto, true),
-    );
+  Future<void> sincronizarFinanzas({String? periodoOverride}) async {
+    if (SesionUsuario.negocioId == null) return;
+    final p = periodoOverride ?? periodo;
+    final rango = _rangoDesdePeriodo(p);
+
+    final resumen = await _finanzasRepo.obtenerResumenPeriodo(rango: rango);
+    final cuentasDb = await _finanzasRepo.obtenerCuentas();
+
+    ingresos = resumen.ingresos;
+    egresos = resumen.egresos;
+    saldoTotalDb = resumen.saldoTotal;
+
+    cuentas
+      ..clear()
+      ..addAll(
+        cuentasDb.map(
+          (c) => Cuenta(
+            c.id,
+            c.nombre,
+            c.tipo == 'efectivo' ? 'Cuenta principal' : 'Cuenta registrada',
+            c.tipo == 'efectivo' ? Icons.attach_money : Icons.credit_card,
+            c.saldoActual,
+          ),
+        ),
+      );
+
+    movimientos
+      ..clear()
+      ..addAll(
+        resumen.movimientos.map(
+          (m) => Movimiento(
+            m.concepto,
+            fechaCorta(m.fecha),
+            m.monto,
+            m.esIngreso,
+          ),
+        ),
+      );
+
     notifyListeners();
+  }
+
+  Future<void> registrarIngreso(
+    String concepto,
+    String cuentaNombre,
+    double monto, {
+    DateTime? fecha,
+    String? notas,
+  }) async {
+    final cuenta = cuentaPorNombre(cuentaNombre);
+    final conceptoFinal = (notas != null && notas.trim().isNotEmpty)
+        ? '$concepto · ${notas.trim()}'
+        : concepto;
+
+    await _finanzasRepo.registrarMovimiento(
+      esIngreso: true,
+      concepto: conceptoFinal,
+      monto: monto,
+      cuentaId: cuenta.id,
+      fecha: fecha ?? DateTime.now(),
+    );
+    await sincronizarFinanzas();
   }
 
   /// Devuelve false si la cuenta no tiene saldo suficiente.
-  bool registrarEgreso(String concepto, String cuenta, double monto) {
-    final c = cuentaPorNombre(cuenta);
-    if (c.saldo < monto) return false;
-    c.saldo -= monto;
-    egresos += monto;
-    movimientos.insert(
-      0,
-      Movimiento(concepto, 'Hoy, ${horaActual()}', monto, false),
+  Future<bool> registrarEgreso(
+    String concepto,
+    String cuentaNombre,
+    double monto, {
+    String? categoria,
+    DateTime? fecha,
+  }) async {
+    final cuenta = cuentaPorNombre(cuentaNombre);
+    if (cuenta.saldo < monto) return false;
+
+    await _finanzasRepo.registrarMovimiento(
+      esIngreso: false,
+      concepto: concepto,
+      monto: monto,
+      cuentaId: cuenta.id,
+      categoriaGastoNombre: categoria,
+      fecha: fecha ?? DateTime.now(),
     );
-    notifyListeners();
+    await sincronizarFinanzas();
     return true;
   }
 
-  /// Registra una venta como ingreso (aparece en "Movimientos recientes").
-  /// El método de pago decide a qué cuenta entra el dinero:
-  /// transferencia o tarjeta → "Cuenta bancaria"; efectivo (o sin
-  /// especificar) → "Efectivo".
   void registrarVenta(String concepto, String metodoPago, double monto) {
     final pago = metodoPago.toLowerCase();
     final aBanco = pago.contains('transfer') || pago.contains('tarjeta');
-    registrarIngreso(concepto, aBanco ? 'Cuenta bancaria' : 'Efectivo', monto);
+    if (cuentas.isEmpty) return;
+    final destino = cuentas.firstWhere(
+      (c) => aBanco
+          ? c.nombre.toLowerCase().contains('banc')
+          : c.nombre.toLowerCase().contains('efect'),
+      orElse: () => cuentas.first,
+    );
+    registrarIngreso(concepto, destino.nombre, monto);
   }
 
-  void agregarCuenta(String nombre, double saldo) {
-    cuentas.add(
-      Cuenta(
-        nombre,
-        'Cuenta adicional',
-        Icons.account_balance_wallet_outlined,
-        saldo,
-      ),
+  Future<void> agregarCuenta(String nombre, double saldo) async {
+    await _finanzasRepo.agregarCuenta(
+      nombre: nombre,
+      saldoInicial: saldo,
+      tipo: 'cuenta_bancaria',
     );
-    notifyListeners();
+    await sincronizarFinanzas();
   }
 
   void guardarPerfil(String n, String c, String t, String r) {
@@ -349,7 +426,6 @@ class Tarjeta extends StatelessWidget {
   }
 }
 
-/// Botón tipo píldora (como "Venta 1 →"). Con flecha=true muestra la flecha a la derecha.
 class BotonPrincipal extends StatelessWidget {
   const BotonPrincipal({
     super.key,
@@ -527,7 +603,9 @@ class Selector extends StatelessWidget {
         decoration: decoracion(),
         child: DropdownButtonHideUnderline(
           child: DropdownButton<String>(
-            value: valor,
+            value: opciones.contains(valor)
+                ? valor
+                : (opciones.isNotEmpty ? opciones.first : null),
             isExpanded: true,
             isDense: true,
             items: [
@@ -581,7 +659,6 @@ void aviso(BuildContext context, String texto) {
     );
 }
 
-/// Bloquea pantallas administrativas para empleados.
 Widget pantallaSinPermiso(BuildContext context, String titulo) {
   return Pantalla(
     titulo: titulo,
@@ -670,10 +747,21 @@ class FilaMovimiento extends StatelessWidget {
 }
 
 // ======================== FINANZAS ========================
-
-// ======================== FINANZAS ========================
-class FinanzasPage extends StatelessWidget {
+class FinanzasPage extends StatefulWidget {
   const FinanzasPage({super.key});
+
+  @override
+  State<FinanzasPage> createState() => _FinanzasPageState();
+}
+
+class _FinanzasPageState extends State<FinanzasPage> {
+  @override
+  void initState() {
+    super.initState();
+    if (SesionUsuario.esAdministrador) {
+      estado.sincronizarFinanzas();
+    }
+  }
 
   void _elegirPeriodo(BuildContext context) {
     showModalBottomSheet<void>(
@@ -771,34 +859,43 @@ class FinanzasPage extends StatelessWidget {
               BotonPrincipal(
                 texto: 'Registrar ingreso',
                 flecha: true,
-                alPresionar: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        const RegistrarMovimientoPage(ingreso: true),
-                  ),
-                ),
+                alPresionar: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          const RegistrarMovimientoPage(ingreso: true),
+                    ),
+                  );
+                  await estado.sincronizarFinanzas();
+                },
               ),
               const SizedBox(height: 12),
               BotonPrincipal(
                 texto: 'Registrar egreso',
                 flecha: true,
-                alPresionar: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        const RegistrarMovimientoPage(ingreso: false),
-                  ),
-                ),
+                alPresionar: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          const RegistrarMovimientoPage(ingreso: false),
+                    ),
+                  );
+                  await estado.sincronizarFinanzas();
+                },
               ),
               const SizedBox(height: 12),
               BotonPrincipal(
                 texto: 'Ver cuentas',
                 flecha: true,
-                alPresionar: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const MisCuentasPage()),
-                ),
+                alPresionar: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const MisCuentasPage()),
+                  );
+                  await estado.sincronizarFinanzas();
+                },
               ),
               const SizedBox(height: 22),
               Row(
@@ -957,8 +1054,19 @@ class FinanzasPage extends StatelessWidget {
 }
 
 // ======================== MOVIMIENTOS (VER TODOS) ========================
-class MovimientosPage extends StatelessWidget {
+class MovimientosPage extends StatefulWidget {
   const MovimientosPage({super.key});
+
+  @override
+  State<MovimientosPage> createState() => _MovimientosPageState();
+}
+
+class _MovimientosPageState extends State<MovimientosPage> {
+  @override
+  void initState() {
+    super.initState();
+    estado.sincronizarFinanzas();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1000,9 +1108,11 @@ class _RegistrarMovimientoPageState extends State<RegistrarMovimientoPage> {
   final _monto = TextEditingController();
   final _concepto = TextEditingController();
   final _notas = TextEditingController();
-  late String _cuenta = estado.cuentas.first.nombre;
+  late String _cuenta =
+      estado.cuentas.isNotEmpty ? estado.cuentas.first.nombre : 'Efectivo';
   String _categoria = 'Gastos operativos';
   DateTime _fecha = DateTime.now();
+  bool _guardando = false;
 
   static const _categorias = [
     'Gastos operativos',
@@ -1013,6 +1123,17 @@ class _RegistrarMovimientoPageState extends State<RegistrarMovimientoPage> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    if (estado.cuentas.isEmpty) {
+      estado.sincronizarFinanzas().then((_) {
+        if (!mounted || estado.cuentas.isEmpty) return;
+        setState(() => _cuenta = estado.cuentas.first.nombre);
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _monto.dispose();
     _concepto.dispose();
@@ -1020,7 +1141,8 @@ class _RegistrarMovimientoPageState extends State<RegistrarMovimientoPage> {
     super.dispose();
   }
 
-  void _guardar() {
+  Future<void> _guardar() async {
+    if (_guardando) return;
     final concepto = _concepto.text.trim();
     final monto = double.tryParse(_monto.text.trim().replaceAll(',', '.'));
 
@@ -1034,30 +1156,56 @@ class _RegistrarMovimientoPageState extends State<RegistrarMovimientoPage> {
       return;
     }
 
-    if (widget.ingreso) {
-      estado.registrarIngreso(concepto, _cuenta, monto);
-    } else {
-      final registrado = estado.registrarEgreso(concepto, _cuenta, monto);
+    setState(() => _guardando = true);
 
-      if (!registrado) {
-        aviso(context, 'No hay saldo suficiente en esta cuenta');
-        return;
+    try {
+      if (widget.ingreso) {
+        await estado.registrarIngreso(
+          concepto,
+          _cuenta,
+          monto,
+          fecha: _fecha,
+          notas: _notas.text,
+        );
+      } else {
+        final registrado = await estado.registrarEgreso(
+          concepto,
+          _cuenta,
+          monto,
+          categoria: _categoria,
+          fecha: _fecha,
+        );
+
+        if (!registrado) {
+          if (!mounted) return;
+          setState(() => _guardando = false);
+          aviso(context, 'No hay saldo suficiente en esta cuenta');
+          return;
+        }
       }
-    }
 
-    Navigator.pop(context);
-    aviso(
-      context,
-      widget.ingreso
-          ? 'Ingreso registrado correctamente'
-          : 'Egreso registrado correctamente',
-    );
+      if (!mounted) return;
+      Navigator.pop(context);
+      aviso(
+        context,
+        widget.ingreso
+            ? 'Ingreso registrado correctamente'
+            : 'Egreso registrado correctamente',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _guardando = false);
+      aviso(context, e.toString().replaceFirst('Bad state: ', ''));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final ingreso = widget.ingreso;
-    final nombres = estado.cuentas.map((c) => c.nombre).toList();
+    final nombres = estado.cuentas.isNotEmpty
+        ? estado.cuentas.map((c) => c.nombre).toList()
+        : ['Efectivo', 'Cuenta bancaria'];
+
     return Pantalla(
       titulo: ingreso ? 'Registrar ingreso' : 'Registrar egreso',
       hijo: ListView(
@@ -1135,8 +1283,10 @@ class _RegistrarMovimientoPageState extends State<RegistrarMovimientoPage> {
             ),
           const SizedBox(height: 6),
           BotonPrincipal(
-            texto: ingreso ? 'Registrar ingreso' : 'Registrar egreso',
-            alPresionar: _guardar,
+            texto: _guardando
+                ? 'Guardando...'
+                : (ingreso ? 'Registrar ingreso' : 'Registrar egreso'),
+            alPresionar: _guardando ? () {} : _guardar,
           ),
         ],
       ),
@@ -1145,16 +1295,32 @@ class _RegistrarMovimientoPageState extends State<RegistrarMovimientoPage> {
 }
 
 // ======================== MIS CUENTAS ========================
-class MisCuentasPage extends StatelessWidget {
+class MisCuentasPage extends StatefulWidget {
   const MisCuentasPage({super.key});
+
+  @override
+  State<MisCuentasPage> createState() => _MisCuentasPageState();
+}
+
+class _MisCuentasPageState extends State<MisCuentasPage> {
+  @override
+  void initState() {
+    super.initState();
+    estado.sincronizarFinanzas();
+  }
 
   Future<void> _agregar(BuildContext context) async {
     final datos = await showDialog<(String, double)>(
       context: context,
       builder: (_) => const _DialogoNuevaCuenta(),
     );
-    if (datos == null) return; // canceló
-    estado.agregarCuenta(datos.$1, datos.$2);
+    if (datos == null || !context.mounted) return;
+    try {
+      await estado.agregarCuenta(datos.$1, datos.$2);
+    } catch (e) {
+      if (!context.mounted) return;
+      aviso(context, e.toString().replaceFirst('Bad state: ', ''));
+    }
   }
 
   @override
@@ -1293,9 +1459,6 @@ class MisCuentasPage extends StatelessWidget {
   }
 }
 
-/// Diálogo para agregar una cuenta. Los controladores viven dentro de su
-/// propio State y se liberan cuando el diálogo termina de cerrarse; así no
-/// se usan después de liberarlos (eso era lo que cerraba la app).
 class _DialogoNuevaCuenta extends StatefulWidget {
   const _DialogoNuevaCuenta();
 
@@ -1315,7 +1478,6 @@ class _DialogoNuevaCuentaState extends State<_DialogoNuevaCuenta> {
     super.dispose();
   }
 
-  /// Valida y devuelve el nombre y saldo inicial de la cuenta.
   void _guardar() {
     final nombre = _nombre.text.trim();
 
@@ -1381,7 +1543,6 @@ class _DialogoNuevaCuentaState extends State<_DialogoNuevaCuenta> {
 }
 
 // ======================== MI CUENTA ========================
-
 class MiCuentaPage extends StatefulWidget {
   const MiCuentaPage({super.key});
 
@@ -1537,15 +1698,12 @@ class _MiCuentaPageState extends State<MiCuentaPage> {
               ),
             ),
             const SizedBox(height: 10),
-
             BotonPrincipal(
               texto: 'Información personal',
               flecha: true,
               alPresionar: () => _ir(context, const InfoPersonalPage()),
             ),
             const SizedBox(height: 12),
-
-            // Solo el administrador puede administrar los datos del negocio.
             if (SesionUsuario.esAdministrador) ...[
               BotonPrincipal(
                 texto: 'Mi negocio',
@@ -1554,15 +1712,12 @@ class _MiCuentaPageState extends State<MiCuentaPage> {
               ),
               const SizedBox(height: 12),
             ],
-
             BotonPrincipal(
               texto: 'Seguridad',
               flecha: true,
               alPresionar: () => _ir(context, const SeguridadPage()),
             ),
             const SizedBox(height: 20),
-
-            // Finanzas es una función exclusiva del administrador.
             if (SesionUsuario.esAdministrador) ...[
               const Text(
                 'Administración',
@@ -1580,7 +1735,6 @@ class _MiCuentaPageState extends State<MiCuentaPage> {
               ),
               const SizedBox(height: 12),
             ],
-
             BotonSecundario(
               texto: 'Cerrar sesión',
               alPresionar: () => _ir(context, const CerrarSesionPage()),
@@ -1618,7 +1772,6 @@ class _InfoPersonalPageState extends State<InfoPersonalPage> {
     _nombre.dispose();
     _correo.dispose();
     _telefono.dispose();
-
     super.dispose();
   }
 
@@ -1627,14 +1780,12 @@ class _InfoPersonalPageState extends State<InfoPersonalPage> {
     final correo = _correo.text.trim().toLowerCase();
     final telefono = _telefono.text.trim();
 
-    // Validar nombre completo.
     if (nombre.isEmpty) {
       aviso(context, 'Escribe tu nombre completo');
       return;
     }
 
     final partesNombre = nombre.split(' ');
-
     if (partesNombre.length < 2) {
       aviso(context, 'Ingresa tu nombre y al menos un apellido');
       return;
@@ -1643,37 +1794,30 @@ class _InfoPersonalPageState extends State<InfoPersonalPage> {
     final nombreValido = RegExp(
       r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+(?:[ '-][A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+)*$",
     );
-
     if (!nombreValido.hasMatch(nombre)) {
       aviso(context, 'El nombre solo debe contener letras y espacios');
       return;
     }
 
-    // Validar correo electrónico.
     final correoValido = RegExp(
       r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$',
     );
-
     if (correo.isEmpty) {
       aviso(context, 'Escribe tu correo electrónico');
       return;
     }
-
     if (!correoValido.hasMatch(correo)) {
       aviso(context, 'Ingresa un correo electrónico válido');
       return;
     }
 
-    // Validar teléfono mexicano de 10 dígitos.
     final telefonoLimpio = telefono.replaceAll(RegExp(r'\D'), '');
-
     if (telefonoLimpio.length != 10) {
       aviso(context, 'El teléfono debe contener exactamente 10 dígitos');
       return;
     }
 
     final usuarioId = SesionUsuario.usuarioId;
-
     if (usuarioId == null) {
       aviso(context, 'No hay una sesión de usuario activa');
       return;
@@ -1693,10 +1837,8 @@ class _InfoPersonalPageState extends State<InfoPersonalPage> {
       estado.guardarPerfil(nombre, correo, telefonoLimpio, estado.rol);
 
       if (!mounted) return;
-
       final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context);
-
       messenger.showSnackBar(
         const SnackBar(
           content: Text('Cambios guardados correctamente'),
@@ -1705,7 +1847,6 @@ class _InfoPersonalPageState extends State<InfoPersonalPage> {
       );
     } catch (e) {
       if (!mounted) return;
-
       aviso(context, e.toString().replaceFirst('Exception: ', ''));
     }
   }
@@ -1775,8 +1916,6 @@ class _InfoPersonalPageState extends State<InfoPersonalPage> {
 }
 
 // ======================== MI NEGOCIO ========================
-
-// ======================== MI NEGOCIO ========================
 class MiNegocioPage extends StatefulWidget {
   const MiNegocioPage({super.key});
 
@@ -1810,7 +1949,6 @@ class _MiNegocioPageState extends State<MiNegocioPage> {
     super.dispose();
   }
 
-  /// Carga desde SQLite el negocio asociado a la sesión actual.
   Future<void> _cargarNegocio() async {
     final usuarioId = SesionUsuario.usuarioId;
     final negocioId = SesionUsuario.negocioId;
@@ -1826,7 +1964,7 @@ class _MiNegocioPageState extends State<MiNegocioPage> {
     try {
       final negocios = await _businessRepository.obtenerNegocios(usuarioId);
 
-      final negocio = negocios.cast<Map<String, Object?>>().firstWhere(
+      final negocio = negocios.cast().firstWhere(
         (elemento) => elemento['negocio_id'] == negocioId,
         orElse: () => <String, Object?>{},
       );
@@ -1860,7 +1998,6 @@ class _MiNegocioPageState extends State<MiNegocioPage> {
     }
   }
 
-  /// Guarda los cambios del negocio directamente en SQLite.
   Future<void> _guardar() async {
     if (_guardando) return;
 
@@ -1906,11 +2043,8 @@ class _MiNegocioPageState extends State<MiNegocioPage> {
       estado.guardarNegocio(nombre, giro, telefono, direccion);
 
       if (!mounted) return;
-
       final messenger = ScaffoldMessenger.of(context);
-
       Navigator.pop(context);
-
       messenger.showSnackBar(
         const SnackBar(
           content: Text('Negocio actualizado correctamente'),
@@ -1919,7 +2053,6 @@ class _MiNegocioPageState extends State<MiNegocioPage> {
       );
     } catch (e) {
       if (!mounted) return;
-
       aviso(context, e.toString().replaceFirst('Bad state: ', ''));
     } finally {
       if (mounted) {
@@ -1973,9 +2106,6 @@ class _MiNegocioPageState extends State<MiNegocioPage> {
 }
 
 // ======================== SEGURIDAD ========================
-
-// ======================== SEGURIDAD ========================
-
 class SeguridadPage extends StatefulWidget {
   const SeguridadPage({super.key});
 
@@ -2005,37 +2135,31 @@ class _SeguridadPageState extends State<SeguridadPage> {
     final nueva = _nueva.text;
     final confirmar = _confirmar.text;
 
-    // Validar contraseña actual.
     if (actual.isEmpty) {
       aviso(context, 'Escribe tu contraseña actual');
       return;
     }
 
-    // Validar longitud mínima.
     if (nueva.length < 8) {
       aviso(context, 'Mínimo 8 caracteres');
       return;
     }
 
-    // Validar letra mayúscula.
     if (!RegExp(r'[A-Z]').hasMatch(nueva)) {
       aviso(context, 'Agrega una letra mayúscula');
       return;
     }
 
-    // Validar letra minúscula.
     if (!RegExp(r'[a-z]').hasMatch(nueva)) {
       aviso(context, 'Agrega una letra minúscula');
       return;
     }
 
-    // Validar número.
     if (!RegExp(r'[0-9]').hasMatch(nueva)) {
       aviso(context, 'Agrega un número');
       return;
     }
 
-    // Validar confirmación.
     if (confirmar.isEmpty) {
       aviso(context, 'Confirma tu contraseña');
       return;
@@ -2047,7 +2171,6 @@ class _SeguridadPageState extends State<SeguridadPage> {
     }
 
     final usuarioId = SesionUsuario.usuarioId;
-
     if (usuarioId == null) {
       aviso(context, 'No se encontró la sesión del usuario');
       return;
@@ -2063,11 +2186,8 @@ class _SeguridadPageState extends State<SeguridadPage> {
       );
 
       if (!mounted) return;
-
       final messenger = ScaffoldMessenger.of(context);
-
       Navigator.pop(context);
-
       messenger.showSnackBar(
         const SnackBar(
           content: Text('Contraseña actualizada correctamente'),
@@ -2076,7 +2196,6 @@ class _SeguridadPageState extends State<SeguridadPage> {
       );
     } catch (e) {
       if (!mounted) return;
-
       aviso(context, e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) {
@@ -2119,15 +2238,12 @@ class _SeguridadPageState extends State<SeguridadPage> {
 }
 
 // ======================== CERRAR SESIÓN ========================
-
 class CerrarSesionPage extends StatelessWidget {
   const CerrarSesionPage({super.key});
 
   void _cerrarSesion(BuildContext context) {
-    // Limpiar los datos del usuario autenticado.
     SesionUsuario.cerrar();
 
-    // Eliminar las pantallas anteriores y mostrar la confirmación.
     Navigator.pushAndRemoveUntil(
       context,
       MaterialPageRoute(builder: (_) => const SesionCerradaPage()),

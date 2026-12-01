@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart' as fm;
 import '../../colors/colors.dart';
-
+import '../../database/business_repository.dart';
+import '../../database/finanzas_repository.dart';
+import '../../database/sesion_usuario.dart';
 import '../../widgets/barra_navegacion.dart';
 
 class ReportesScreen extends StatefulWidget {
@@ -15,20 +18,33 @@ class ReportesScreen extends StatefulWidget {
 
 enum _Filtro { todos, ingresos, gastos }
 
+class _OpcionNegocio {
+  final int id;
+  final String nombre;
+
+  const _OpcionNegocio({required this.id, required this.nombre});
+}
+
 class _ReportesScreenState extends State<ReportesScreen> {
   static const _red = Color(0xFF8B2E3A); // mismo rojo que Finanzas
 
-  // TODO: reemplazar estos datos de ejemplo por los reales (base de datos / API).
-  final List<String> _negocios = ['Negocio Principal', 'Sucursal Centro'];
-  late String _negocio = _negocios.first;
+  final BusinessRepository _businessRepository = BusinessRepository();
+  final FinanzasRepository _finanzasRepository = FinanzasRepository();
 
-  final double _ingresos = 25000;
-  final double _egresos = 8500;
-
-  final List<_Movimiento> _movimientos = [
-    _Movimiento('Venta de varios productos', DateTime(2026, 11, 10), 1200, true),
-    _Movimiento('Nombre de algún producto', DateTime(2026, 10, 15), 850, false),
+  List<_OpcionNegocio> _opcionesNegocio = const [
+    _OpcionNegocio(id: 0, nombre: 'Negocio Principal'),
   ];
+  late int _negocioIdSeleccionado = SesionUsuario.negocioId ?? 0;
+
+  double _ingresos = 0;
+  double _egresos = 0;
+  int _cantidadVentas = 0;
+  double _totalVentas = 0;
+  double _totalNomina = 0;
+  bool _cargando = true;
+  String? _error;
+
+  List<_Movimiento> _movimientos = const [];
 
   _Filtro _filtro = _Filtro.todos;
   late DateTimeRange _rango = DateTimeRange(
@@ -37,6 +53,14 @@ class _ReportesScreenState extends State<ReportesScreen> {
   );
 
   double get _balance => _ingresos - _egresos;
+
+  String get _nombreNegocioEncabezado {
+    final actual = _opcionesNegocio.where(
+      (n) => n.id == _negocioIdSeleccionado,
+    );
+    if (actual.isNotEmpty) return actual.first.nombre;
+    return widget.businessName;
+  }
 
   List<_Movimiento> get _filtrados {
     switch (_filtro) {
@@ -59,6 +83,113 @@ class _ReportesScreenState extends State<ReportesScreen> {
         '${dd(b)} ${_mesesCortos[b.month - 1]}';
   }
 
+  @override
+  void initState() {
+    super.initState();
+    _inicializar();
+  }
+
+  Future<void> _inicializar() async {
+    await _cargarNegocios();
+    await _consultarReportes();
+  }
+
+  Future<void> _cargarNegocios() async {
+    final usuarioId = SesionUsuario.usuarioId;
+    if (usuarioId == null) return;
+
+    try {
+      final rows = await _businessRepository.obtenerNegocios(usuarioId);
+      if (rows.isEmpty) return;
+
+      final opciones = <_OpcionNegocio>[];
+      for (final row in rows) {
+        final id = (row['negocio_id'] as num?)?.toInt();
+        if (id == null) continue;
+        final nombre =
+            row['negocio_nombre_comercial']?.toString().trim().isNotEmpty == true
+            ? row['negocio_nombre_comercial'].toString().trim()
+            : widget.businessName;
+        opciones.add(_OpcionNegocio(id: id, nombre: nombre));
+      }
+
+      if (opciones.isEmpty || !mounted) return;
+
+      final idActualValido = opciones.any((o) => o.id == _negocioIdSeleccionado)
+          ? _negocioIdSeleccionado
+          : (SesionUsuario.negocioId != null &&
+                    opciones.any((o) => o.id == SesionUsuario.negocioId)
+                ? SesionUsuario.negocioId!
+                : opciones.first.id);
+
+      setState(() {
+        _opcionesNegocio = opciones;
+        _negocioIdSeleccionado = idActualValido;
+      });
+    } catch (_) {
+      // Mantiene el negocio actual si falla la consulta de negocios.
+    }
+  }
+
+  Future<void> _consultarReportes() async {
+    final idObjetivo = _negocioIdSeleccionado > 0
+        ? _negocioIdSeleccionado
+        : SesionUsuario.negocioId;
+
+    if (idObjetivo == null) {
+      if (!mounted) return;
+      setState(() {
+        _cargando = false;
+        _error = 'No hay un negocio activo para consultar reportes.';
+      });
+      return;
+    }
+
+    if (mounted) {
+      setState(() {
+        _cargando = true;
+        _error = null;
+      });
+    }
+
+    try {
+      final resumen = await _finanzasRepository.obtenerResumenPeriodo(
+        negocioId: idObjetivo,
+        rango: fm.DateTimeRange(
+          start: _rango.start,
+          end: _rango.end,
+      ),
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _ingresos = resumen.ingresos;
+        _egresos = resumen.egresos;
+        _cantidadVentas = resumen.estadisticasVentas.cantidadVentas;
+        _totalVentas = resumen.estadisticasVentas.totalVentas;
+        _totalNomina = resumen.estadisticasVentas.totalNomina;
+        _movimientos = resumen.movimientos
+            .map(
+              (m) => _Movimiento(
+                m.concepto,
+                m.fecha,
+                m.monto,
+                m.esIngreso,
+              ),
+            )
+            .toList();
+        _cargando = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst('Bad state: ', '');
+        _cargando = false;
+      });
+    }
+  }
+
   Future<void> _pickRange() async {
     final picked = await showDateRangePicker(
       context: context,
@@ -73,8 +204,8 @@ class _ReportesScreenState extends State<ReportesScreen> {
       ),
     );
     if (picked == null || !mounted) return;
-    // TODO: volver a consultar los reportes con el nuevo rango de fechas.
     setState(() => _rango = picked);
+    await _consultarReportes();
   }
 
   int _navIndex = 4; // se llega desde el menú "Más"
@@ -88,6 +219,7 @@ class _ReportesScreenState extends State<ReportesScreen> {
   @override
   Widget build(BuildContext context) {
     final movimientos = _filtrados;
+    final nombresNegocios = _opcionesNegocio.map((o) => o.nombre).toList();
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -129,7 +261,7 @@ class _ReportesScreenState extends State<ReportesScreen> {
                     child: Column(
                       children: [
                         Text(
-                          widget.businessName,
+                          _nombreNegocioEncabezado,
                           textAlign: TextAlign.center,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
@@ -163,11 +295,15 @@ class _ReportesScreenState extends State<ReportesScreen> {
                   children: [
                     // Negocio
                     _PillDropdown(
-                      value: _negocio,
-                      items: _negocios,
+                      value: _nombreNegocioEncabezado,
+                      items: nombresNegocios,
                       onChanged: (v) {
-                        // TODO: volver a consultar los reportes de este negocio.
-                        setState(() => _negocio = v);
+                        final seleccionada = _opcionesNegocio.firstWhere(
+                          (o) => o.nombre == v,
+                          orElse: () => _opcionesNegocio.first,
+                        );
+                        setState(() => _negocioIdSeleccionado = seleccionada.id);
+                        _consultarReportes();
                       },
                     ),
                     const SizedBox(height: 12),
@@ -180,7 +316,9 @@ class _ReportesScreenState extends State<ReportesScreen> {
                           backgroundColor: Colors.white,
                           foregroundColor: AppColors.primary,
                           side: const BorderSide(
-                              color: AppColors.primary, width: 3),
+                            color: AppColors.primary,
+                            width: 3,
+                          ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(33),
                           ),
@@ -201,7 +339,9 @@ class _ReportesScreenState extends State<ReportesScreen> {
                     // Balance total
                     Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 20, vertical: 18),
+                        horizontal: 20,
+                        vertical: 18,
+                      ),
                       decoration: BoxDecoration(
                         color: AppColors.primary,
                         borderRadius: BorderRadius.circular(28),
@@ -228,6 +368,16 @@ class _ReportesScreenState extends State<ReportesScreen> {
                               ),
                             ),
                           ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Ventas: $_cantidadVentas (${_money(_totalVentas)}) · Nómina: ${_money(_totalNomina)}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w400,
+                              color: Colors.white70,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -238,16 +388,18 @@ class _ReportesScreenState extends State<ReportesScreen> {
                       children: [
                         Expanded(
                           child: _TotalCard(
-                              label: 'Ingresos totales',
-                              amount: _money(_ingresos),
-                              color: AppColors.green),
+                            label: 'Ingresos totales',
+                            amount: _money(_ingresos),
+                            color: AppColors.green,
+                          ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: _TotalCard(
-                              label: 'Egresos totales',
-                              amount: _money(_egresos),
-                              color: _red),
+                            label: 'Egresos totales',
+                            amount: _money(_egresos),
+                            color: _red,
+                          ),
                         ),
                       ],
                     ),
@@ -276,14 +428,47 @@ class _ReportesScreenState extends State<ReportesScreen> {
                     const SizedBox(height: 16),
 
                     // Movimientos
-                    if (movimientos.isEmpty)
+                    if (_cargando)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 24),
+                        child: Center(
+                          child: CircularProgressIndicator(
+                            color: AppColors.primary,
+                          ),
+                        ),
+                      )
+                    else if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 20),
+                        child: Column(
+                          children: [
+                            Text(
+                              _error!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                color: _red,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.primary,
+                                foregroundColor: Colors.white,
+                              ),
+                              onPressed: _consultarReportes,
+                              child: const Text('Reintentar'),
+                            ),
+                          ],
+                        ),
+                      )
+                    else if (movimientos.isEmpty)
                       const Padding(
                         padding: EdgeInsets.symmetric(vertical: 24),
                         child: Text(
                           'No hay movimientos',
                           textAlign: TextAlign.center,
-                          style:
-                              TextStyle(fontSize: 18, color: AppColors.text),
+                          style: TextStyle(fontSize: 18, color: AppColors.text),
                         ),
                       )
                     else
@@ -358,12 +543,17 @@ class _PillDropdown extends StatelessWidget {
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
-          value: value,
+          value: items.contains(value)
+              ? value
+              : (items.isNotEmpty ? items.first : null),
           isExpanded: true,
           dropdownColor: Colors.white,
           borderRadius: BorderRadius.circular(20),
-          icon: const Icon(Icons.keyboard_arrow_down_rounded,
-              color: AppColors.primary, size: 34),
+          icon: const Icon(
+            Icons.keyboard_arrow_down_rounded,
+            color: AppColors.primary,
+            size: 34,
+          ),
           style: const TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.bold,
