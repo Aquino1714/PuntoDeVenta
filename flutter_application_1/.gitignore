@@ -54,3 +54,13 @@ app.*.map.json
 
 # Configuración local de VS Code
 .vscode/
+
+# Archivos locales ajenos al proyecto
+/Programs/
+/widget.initial
+# Configuración local de DevTools
+devtools_options.yaml
+
+# Archivos generados por Gradle
+**/.gradle/
+**/build/

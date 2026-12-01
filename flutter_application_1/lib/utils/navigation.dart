@@ -1,13 +1,28 @@
 import 'package:material_ui/material_ui.dart';
-import '../data/data.dart';
-import '../widgets/widgets.dart';
+
+import '../models/cliente.dart' as modelo;
+import '../repositories/cliente_repository.dart';
 import '../screens/clientes/ficha_cliente_screen.dart';
 import '../screens/clientes/ficha_cliente_saldo_screen.dart';
 
-/// Abre la ficha que corresponde: con saldo pendiente o simple.
-void openCliente(BuildContext context, Cliente c) {
-  go(context,
-      (c.tipoPago == 'Crédito' && c.tieneSaldo)
-          ? FichaClienteSaldoScreen(cliente: c)
-          : FichaClienteScreen(cliente: c));
+Future<void> openCliente(BuildContext context, modelo.Cliente cliente) async {
+  try {
+    final saldo = await ClienteRepository().obtenerSaldoCliente(
+      cliente.clienteId!,
+    );
+
+    if (!context.mounted) return;
+
+    final pantalla = saldo > 0.01
+        ? FichaClienteSaldoScreen(cliente: cliente)
+        : FichaClienteScreen(cliente: cliente);
+
+    Navigator.push(context, MaterialPageRoute(builder: (_) => pantalla));
+  } catch (e) {
+    if (!context.mounted) return;
+
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('No se pudo abrir el cliente: $e')));
+  }
 }

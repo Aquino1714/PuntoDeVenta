@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/material.dart' as fm;
 import '../../colors/colors.dart';
 import '../../database/business_repository.dart';
 import '../../database/finanzas_repository.dart';
@@ -155,7 +154,7 @@ class _ReportesScreenState extends State<ReportesScreen> {
     try {
       final resumen = await _finanzasRepository.obtenerResumenPeriodo(
         negocioId: idObjetivo,
-        rango: fm.DateTimeRange(
+        rango: DateTimeRange(
           start: _rango.start,
           end: _rango.end,
       ),

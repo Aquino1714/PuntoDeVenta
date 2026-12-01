@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+
 import 'colors/colors.dart';
 import 'data/data.dart';
 
@@ -18,10 +19,9 @@ import 'formularios/nueva_venta_sheet.dart';
 
 import 'screens/clientes/clientes_screen.dart';
 import 'screens/clientes/clientes_saldo_screen.dart';
-import 'screens/clientes/ficha_cliente_screen.dart';
-import 'screens/clientes/ficha_cliente_saldo_screen.dart';
+
 import 'formularios/nuevo_cliente_screen.dart';
-import 'formularios/registrar_abono_screen.dart';
+
 import 'screens/empleados/empleados_screen.dart';
 import 'screens/empleados/ficha_empleado_screen.dart';
 import 'formularios/nuevo_empleado_screen.dart';
@@ -36,15 +36,17 @@ import 'screens/finanzas/finanzas_cuenta.dart' show FinanzasPage, MiCuentaPage;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await store.load();
-  runApp(MaterialApp(
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      useMaterial3: true,
-      colorSchemeSeed: AppColors.primary,
-      fontFamily: 'Roboto',
+  runApp(
+    MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        colorSchemeSeed: AppColors.primary,
+        fontFamily: 'Roboto',
+      ),
+      home: const PreviewScreen(),
     ),
-    home: const PreviewScreen(),
-  ));
+  );
 }
 
 /// Menú de desarrollo que lista todas las pantallas agrupadas por sección
@@ -73,45 +75,60 @@ class PreviewScreen extends StatelessWidget {
         _Item('Login administrador', () => _abrir(context, const Screen1())),
         _Item('Login empleado', () => _abrir(context, const Screen2())),
         _Item('Crear cuenta', () => _abrir(context, const Screen3())),
-       _Item(
-        'Lista de negocios',
-        () => _abrir(context, const Screen4(usuarioId: 1)),
-      ),
-            ],
+        _Item(
+          'Lista de negocios',
+          () => _abrir(context, const Screen4(usuarioId: 1)),
+        ),
+      ],
       'Negocio': [
         _Item('Inicio del negocio', () => _abrir(context, const Screen5())),
         _Item('Ventas', () => _abrir(context, const VentasScreen())),
-        _Item('Nueva venta (sheet)',
-            () => _abrirSheet(context, const NewSaleSheet())),
+        _Item(
+          'Nueva venta (sheet)',
+          () => _abrirSheet(context, const NewSaleSheet()),
+        ),
       ],
       'Inventario': [
         _Item('Inventario', () => _abrir(context, const InventarioScreen())),
         _Item('Categorías', () => _abrir(context, const CategoriasScreen())),
         _Item('Proveedores', () => _abrir(context, const ProveedoresScreen())),
-        _Item('Productos del proveedor',
-            () => _abrir(context, const ListaProductosProveedorScreen())),
+        _Item(
+          'Productos del proveedor',
+          () => _abrir(context, const ListaProductosProveedorScreen()),
+        ),
       ],
       'Clientes': [
         _Item('Clientes', () => _abrir(context, const ClientesScreen())),
-        _Item('Clientes con saldo',
-            () => _abrir(context, const ClientesSaldoScreen())),
-        _Item('Ficha de cliente',
-            () => _abrir(context, FichaClienteScreen(cliente: store.clientes.last))),
-        _Item('Ficha cliente con saldo',
-            () => _abrir(context, FichaClienteSaldoScreen(cliente: store.clientes.first))),
-        _Item('Nuevo cliente',
-            () => _abrir(context, const NuevoClienteScreen())),
-        _Item('Registrar abono',
-            () => _abrir(context, RegistrarAbonoScreen(cliente: store.clientes.first))),
+        _Item(
+          'Clientes con saldo',
+          () => _abrir(context, const ClientesSaldoScreen()),
+        ),
+
+        _Item(
+          'Nuevo cliente',
+          () => _abrir(context, const NuevoClienteScreen()),
+        ),
       ],
       'Empleados': [
         _Item('Empleados', () => _abrir(context, const EmpleadosScreen())),
-        _Item('Ficha de empleado',
-            () => _abrir(context, FichaEmpleadoScreen(empleado: store.empleados.first))),
-        _Item('Nuevo empleado',
-            () => _abrir(context, const NuevoEmpleadoScreen())),
-        _Item('Registrar nómina',
-            () => _abrir(context, RegistrarNominaScreen(empleado: store.empleados.first))),
+        _Item(
+          'Ficha de empleado',
+          () => _abrir(
+            context,
+            FichaEmpleadoScreen(empleado: store.empleados.first),
+          ),
+        ),
+        _Item(
+          'Nuevo empleado',
+          () => _abrir(context, const NuevoEmpleadoScreen()),
+        ),
+        _Item(
+          'Registrar nómina',
+          () => _abrir(
+            context,
+            RegistrarNominaScreen(empleado: store.empleados.first),
+          ),
+        ),
       ],
       'Finanzas y cuenta': [
         _Item('Finanzas', () => _abrir(context, const FinanzasPage())),
@@ -119,10 +136,14 @@ class PreviewScreen extends StatelessWidget {
       ],
       'Más (reportes y usuarios)': [
         _Item('Reportes', () => _abrir(context, const ReportesScreen())),
-        _Item('Usuarios y permisos',
-            () => _abrir(context, const UsuariosScreen())),
-        _Item('Configurar usuario',
-            () => _abrir(context, const ConfigurarUsuarioScreen())),
+        _Item(
+          'Usuarios y permisos',
+          () => _abrir(context, const UsuariosScreen()),
+        ),
+        _Item(
+          'Configurar usuario',
+          () => _abrir(context, const ConfigurarUsuarioScreen()),
+        ),
       ],
     };
 
@@ -173,7 +194,9 @@ class PreviewScreen extends StatelessWidget {
                       style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.primary,
                         side: const BorderSide(
-                            color: AppColors.primary, width: 3),
+                          color: AppColors.primary,
+                          width: 3,
+                        ),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(33),
                         ),

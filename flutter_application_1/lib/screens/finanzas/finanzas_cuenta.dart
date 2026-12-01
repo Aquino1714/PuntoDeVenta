@@ -3,7 +3,7 @@
 // Vive en lib/screens/finanzas/. La app lo usa desde el menú "Más"
 // (FinanzasPage y MiCuentaPage, ver barra_navegacion.dart).
 // ---------------------------------------------------------------
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../acceso/home_screen.dart';
 import '../../database/auth_repository.dart';
 import '../../database/finanzas_repository.dart';

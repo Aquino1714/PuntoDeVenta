@@ -1,12 +1,16 @@
-import 'package:material_ui/material_ui.dart';
-import '../../colors/colors.dart';
 
+import 'package:material_ui/material_ui.dart';
+
+import '../../colors/colors.dart';
+import '../../database/database_helper.dart';
+import '../../database/sesion_usuario.dart';
+import '../../models/venta.dart';
+import '../../models/venta_detalle.dart';
+import '../../repositories/venta_repository.dart';
 import '../../widgets/barra_navegacion.dart';
 import '../../formularios/nueva_venta_sheet.dart';
-import '../finanzas/finanzas_cuenta.dart' show estado;
 
 class VentasScreen extends StatefulWidget {
-  /// Nombre del negocio que se muestra en el encabezado.
   final String businessName;
 
   const VentasScreen({super.key, this.businessName = 'Nombre del negocio'});
@@ -17,53 +21,142 @@ class VentasScreen extends StatefulWidget {
 
 enum _Period { dia, semana, mes }
 
-// ---------------------------------------------------------------------------
-// Ventas guardadas (global)
-// ---------------------------------------------------------------------------
-
-// TODO: reemplazar estos datos de ejemplo por las ventas reales (base de datos / API).
-final List<Sale> ventasGuardadas = [
-  Sale(
-    title: 'Venta 1',
-    date: DateTime.now(),
-    items: [
-      SaleItem(product: 'Nombre del producto', quantity: 2, unitPrice: 50),
-    ],
-    discount: 10,
-    paymentMethod: 'Efectivo',
-    clientName: 'Nombre del cliente',
-  ),
-  Sale(
-    title: 'Venta 2',
-    date: DateTime.now(),
-    items: [
-      SaleItem(product: 'Nombre del producto', quantity: 1, unitPrice: 120),
-    ],
-    paymentMethod: 'Transferencia',
-    clientName: 'Nombre del cliente',
-  ),
-  Sale(
-    title: 'Venta 3',
-    date: DateTime.now(),
-    items: [
-      SaleItem(product: 'Nombre del producto', quantity: 3, unitPrice: 35.5),
-    ],
-    paymentMethod: 'Efectivo',
-    clientName: 'Nombre del cliente',
-  ),
-];
-
-
 class _VentasScreenState extends State<VentasScreen> {
+  final VentaRepository _repository = VentaRepository(
+    getDatabase: abrirBaseDeDatos,
+  );
 
   _Period _period = _Period.dia;
+  List<Sale> _ventas = [];
+  bool _cargando = true;
+  bool _guardando = false;
+  int _navIndex = 1;
 
-  /// Las ventas viven en [ventasGuardadas] (lista global), así no se pierden
-  /// al cambiar de sección y volver a esta pantalla.
-  List<Sale> get _ventas => ventasGuardadas;
+  @override
+  void initState() {
+    super.initState();
+    _cargarVentas();
+  }
 
-  String _periodLabel(_Period p) {
-    switch (p) {
+  Future<void> _cargarVentas() async {
+    final negocioId = SesionUsuario.negocioId;
+
+    if (negocioId == null) {
+      if (mounted) {
+        setState(() {
+          _ventas = [];
+          _cargando = false;
+        });
+      }
+      return;
+    }
+
+    try {
+      final db = await abrirBaseDeDatos();
+      final ventasDb = await _repository.getAll(negocioId: negocioId);
+      final resultado = <Sale>[];
+
+      for (final venta in ventasDb) {
+        final ventaId = venta.ventaId;
+        if (ventaId == null) continue;
+
+        final detallesDb = await db.query(
+          'venta_detalle',
+          where: 'venta_det_venta_id = ?',
+          whereArgs: [ventaId],
+        );
+
+        final articulos = <SaleItem>[];
+
+        for (final fila in detallesDb) {
+          final detalle = VentaDetalle.fromMap(fila);
+          final productos = await db.query(
+            'productos',
+            columns: ['prod_nombre'],
+            where: 'prod_id = ? AND prod_negocio_id = ?',
+            whereArgs: [detalle.ventaDetProductoId, negocioId],
+            limit: 1,
+          );
+
+          final nombre = productos.isNotEmpty
+              ? productos.first['prod_nombre']?.toString() ?? 'Producto'
+              : 'Producto eliminado';
+
+          articulos.add(
+            SaleItem(
+              product: nombre,
+              quantity: detalle.ventaDetCantidad,
+              unitPrice: detalle.ventaDetPrecioUnitario,
+            ),
+          );
+        }
+
+        String clienteNombre = 'Venta sin cliente';
+
+        if (venta.ventaClienteId != null) {
+          final clientes = await db.query(
+            'clientes',
+            where: 'cliente_id = ? AND cliente_negocio_id = ?',
+            whereArgs: [venta.ventaClienteId, negocioId],
+            limit: 1,
+          );
+
+          if (clientes.isNotEmpty) {
+            final cliente = clientes.first;
+            clienteNombre = [
+              cliente['cliente_nombre'],
+              cliente['cliente_apellido_paterno'],
+              cliente['cliente_apellido_materno'],
+            ]
+                .where(
+                  (parte) =>
+                      parte != null && parte.toString().trim().isNotEmpty,
+                )
+                .join(' ');
+          }
+        }
+
+        resultado.add(
+          Sale(
+            title: 'Venta #$ventaId',
+            date: DateTime.tryParse(venta.ventaFecha) ?? DateTime.now(),
+            items: articulos,
+            discount: venta.ventaDescuento,
+            paymentMethod: _metodoLegible(venta.ventaMetodoPago),
+            clientName: clienteNombre,
+          ),
+        );
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _ventas = resultado;
+        _cargando = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() => _cargando = false);
+      _aviso('No se pudo cargar el historial: $e');
+    }
+  }
+
+  String _metodoLegible(String metodo) {
+    switch (metodo.toLowerCase()) {
+      case 'efectivo':
+        return 'Efectivo';
+      case 'transferencia':
+        return 'Transferencia';
+      case 'credito':
+        return 'Crédito';
+      default:
+        return metodo;
+    }
+  }
+
+  String _periodLabel(_Period period) {
+    switch (period) {
       case _Period.dia:
         return 'Día';
       case _Period.semana:
@@ -89,7 +182,15 @@ class _VentasScreenState extends State<VentasScreen> {
     }
   }
 
-  List<Sale> get _filtered => _ventas.where((v) => _inPeriod(v.date)).toList();
+  List<Sale> get _filtered =>
+      _ventas.where((venta) => _inPeriod(venta.date)).toList();
+
+  void _aviso(String mensaje) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(mensaje)));
+  }
 
   void _openSale(Sale sale) {
     showDialog<void>(
@@ -99,6 +200,15 @@ class _VentasScreenState extends State<VentasScreen> {
   }
 
   Future<void> _newSale() async {
+    if (_guardando) return;
+
+    debugPrint('[VENTA] Iniciando registro');
+
+    if (SesionUsuario.negocioId == null) {
+      _aviso('No hay un negocio seleccionado.');
+      return;
+    }
+
     final sale = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
@@ -106,44 +216,95 @@ class _VentasScreenState extends State<VentasScreen> {
       builder: (_) => const NewSaleSheet(),
     );
 
-    if (sale == null || !mounted) return; // el usuario cerró la tarjeta
+    debugPrint('[VENTA] Resultado del formulario: $sale');
 
-    // TODO: además de la lista en pantalla, guardar la venta en tu base de
-    // datos / API.
-    // Productos de la venta (uno o varios) que devuelve la tarjeta.
-    final articulos = (sale['articulos'] as List? ?? const [])
-        .map((a) => a as Map<String, dynamic>)
-        .map((a) => SaleItem(
-              product: a['producto'] as String? ?? 'Sin especificar',
-              quantity: a['cantidad'] as int? ?? 1,
-              unitPrice: (a['precioUnitario'] as num?)?.toDouble() ?? 0,
-            ))
-        .toList();
+    if (!mounted) return;
 
-    final nueva = Sale(
-      title: 'Venta ${_ventas.length + 1}',
-      date: sale['fecha'] as DateTime? ?? DateTime.now(),
-      items: articulos,
-      // Descuento en pesos que devuelve la tarjeta de nueva venta.
-      discount: (sale['descuento'] as num?)?.toDouble() ?? 0,
-      // Estos datos se llenarán cuando conectes los buscadores de la
-      // tarjeta (cliente / método de pago).
-      paymentMethod: sale['metodoPago'] as String? ?? 'Sin especificar',
-      clientName: sale['cliente'] as String? ?? 'Sin especificar',
-    );
+    if (sale == null) {
+      debugPrint('[VENTA] El formulario devolvió NULL');
+      _aviso('No se recibieron los datos de la venta.');
+      return;
+    }
 
-    setState(() => _ventas.add(nueva));
+    setState(() => _guardando = true);
 
-    // Registra la venta como ingreso en Finanzas: aparece en "Movimientos
-    // recientes", suma a los ingresos y al saldo de la cuenta que
-    // corresponda al método de pago.
-    estado.registrarVenta(nueva.title, nueva.paymentMethod, nueva.total);
+    try {
+      final negocioId = SesionUsuario.negocioId;
+      if (negocioId == null) {
+        throw StateError('No hay un negocio seleccionado.');
+      }
+
+      final articulosRaw = sale['articulos'] as List? ?? [];
+
+      debugPrint('[VENTA] Artículos: ${articulosRaw.length}');
+
+      final detalles = articulosRaw.map((articulo) {
+        final item = Map<String, dynamic>.from(articulo as Map);
+
+        return VentaDetalle(
+          ventaDetVentaId: 0,
+          ventaDetProductoId: (item['productoId'] as num).toInt(),
+          ventaDetVarianteId: null,
+          ventaDetCantidad: (item['cantidad'] as num).toInt(),
+          ventaDetPrecioUnitario:
+              (item['precioUnitario'] as num).toDouble(),
+          ventaDetSubtotal: (item['subtotal'] as num).toDouble(),
+        );
+      }).toList();
+
+      final metodo = sale['metodoPago'] as String? ?? 'efectivo';
+      final total = (sale['total'] as num).toDouble();
+      final descuento = (sale['descuento'] as num?)?.toDouble() ?? 0;
+      final fecha =
+          sale['fecha']?.toString() ?? DateTime.now().toIso8601String();
+
+      final clienteId = sale['clienteId'] == null
+          ? null
+          : (sale['clienteId'] as num).toInt();
+
+      final venta = Venta(
+        ventaNegocioId: negocioId,
+        ventaClienteId: clienteId,
+        ventaFecha: fecha,
+        ventaTotal: total,
+        ventaDescuento: descuento,
+        ventaMetodoPago: metodo,
+        ventaMontoPagado: metodo == 'credito' ? 0 : total,
+      );
+
+      debugPrint(
+        '[VENTA] Enviando al repositorio: total=$total, método=$metodo',
+      );
+
+      final ventaId = await _repository.registrarVentaConDetalles(
+        venta: venta,
+        detalles: detalles,
+        creditoPlazo: sale['creditoPlazo'] as String? ?? '15_dias',
+      );
+
+      debugPrint('[VENTA] Venta guardada. ID: $ventaId');
+
+      await _cargarVentas();
+
+      if (!mounted) return;
+
+      _aviso(
+        metodo == 'credito'
+            ? 'Venta a crédito registrada correctamente.'
+            : 'Venta registrada correctamente.',
+      );
+    } catch (e, stack) {
+      debugPrint('[VENTA] ERROR: $e');
+      debugPrintStack(stackTrace: stack);
+
+      _aviso('No se pudo registrar la venta: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _guardando = false);
+      }
+    }
   }
 
-  int _navIndex = 1;
-
-  // La barra está desconectada: solo marca la sección seleccionada,
-  // no navega a otra pantalla.
   void _onNavTap(int index) {
     setState(() => _navIndex = index);
   }
@@ -154,7 +315,10 @@ class _VentasScreenState extends State<VentasScreen> {
 
     return Scaffold(
       backgroundColor: Colors.white,
-      bottomNavigationBar: BottomNavBar(currentIndex: _navIndex, onTap: _onNavTap),
+      bottomNavigationBar: BottomNavBar(
+        currentIndex: _navIndex,
+        onTap: _onNavTap,
+      ),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -162,8 +326,6 @@ class _VentasScreenState extends State<VentasScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const SizedBox(height: 12),
-
-              // ---------- Encabezado ----------
               Stack(
                 alignment: Alignment.topCenter,
                 children: [
@@ -216,10 +378,7 @@ class _VentasScreenState extends State<VentasScreen> {
                   ),
                 ],
               ),
-
               const SizedBox(height: 20),
-
-              // ---------- Historial de ventas por: Día / Semana / Mes ----------
               Row(
                 children: [
                   const Text(
@@ -229,16 +388,18 @@ class _VentasScreenState extends State<VentasScreen> {
                   const SizedBox(width: 8),
                   PopupMenuButton<_Period>(
                     initialValue: _period,
-                    onSelected: (p) => setState(() => _period = p),
+                    onSelected: (period) {
+                      setState(() => _period = period);
+                    },
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(20),
                     ),
                     itemBuilder: (_) => [
-                      for (final p in _Period.values)
+                      for (final period in _Period.values)
                         PopupMenuItem(
-                          value: p,
+                          value: period,
                           child: Text(
-                            _periodLabel(p),
+                            _periodLabel(period),
                             style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
@@ -266,40 +427,37 @@ class _VentasScreenState extends State<VentasScreen> {
                   ),
                 ],
               ),
-
               const SizedBox(height: 12),
-
-              // ---------- Lista de ventas ----------
               Expanded(
-                child: ventas.isEmpty
-                    ? Center(
-                        child: Text(
-                          _ventas.isEmpty
-                              ? 'No hay ventas registradas'
-                              : 'No hay ventas en este periodo',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            color: AppColors.text,
+                child: _cargando
+                    ? const Center(child: CircularProgressIndicator())
+                    : ventas.isEmpty
+                        ? Center(
+                            child: Text(
+                              _ventas.isEmpty
+                                  ? 'No hay ventas registradas'
+                                  : 'No hay ventas en este periodo',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                color: AppColors.text,
+                              ),
+                            ),
+                          )
+                        : ListView.separated(
+                            padding: EdgeInsets.zero,
+                            itemCount: ventas.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 12),
+                            itemBuilder: (_, index) => _SaleTile(
+                              title: ventas[index].title,
+                              onTap: () => _openSale(ventas[index]),
+                            ),
                           ),
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: EdgeInsets.zero,
-                        itemCount: ventas.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 12),
-                        itemBuilder: (_, i) => _SaleTile(
-                          title: ventas[i].title,
-                          onTap: () => _openSale(ventas[i]),
-                        ),
-                      ),
               ),
-
               const SizedBox(height: 12),
               Container(height: 3, color: AppColors.primary),
               const SizedBox(height: 16),
-
-              // ---------- Nueva venta ----------
               SizedBox(
                 height: 66,
                 child: ElevatedButton(
@@ -311,14 +469,23 @@ class _VentasScreenState extends State<VentasScreen> {
                       borderRadius: BorderRadius.circular(33),
                     ),
                   ),
-                  onPressed: _newSale,
-                  child: const Text(
-                    '+ Nueva venta',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                  onPressed: _guardando
+                      ? null
+                      : () {
+                          debugPrint(
+                            '=== BOTON NUEVA VENTA PRESIONADO ===',
+                          );
+                          _newSale();
+                        },
+                  child: Text(
+                    _guardando ? 'Guardando venta...' : '+ Nueva venta',
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ),
-
               const SizedBox(height: 16),
             ],
           ),
@@ -328,11 +495,6 @@ class _VentasScreenState extends State<VentasScreen> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Modelo de ejemplo
-// ---------------------------------------------------------------------------
-
-/// Un producto dentro de una venta, con su cantidad y precio unitario.
 class SaleItem {
   final String product;
   final int quantity;
@@ -344,23 +506,16 @@ class SaleItem {
     this.unitPrice = 0,
   });
 
-  /// Precio unitario por cantidad.
   double get subtotal => unitPrice * quantity;
 }
 
 class Sale {
   final String title;
   final DateTime date;
-
-  /// Productos incluidos en la venta (puede haber varios).
   final List<SaleItem> items;
-
-  /// Descuento en pesos aplicado a la venta.
   final double discount;
   final String paymentMethod;
   final String clientName;
-
-  /// Foto opcional de la venta (si es null se muestra "FOTO (OPCIONAL)").
   final ImageProvider? photo;
 
   const Sale({
@@ -369,20 +524,16 @@ class Sale {
     this.items = const [],
     this.discount = 0,
     this.paymentMethod = 'Efectivo',
-    this.clientName = 'Nombre del cliente',
-  }) : photo = null;
+    this.clientName = 'Venta sin cliente',
+    this.photo,
+  });
 
-  /// Total antes de aplicar el descuento (suma de todos los productos).
-  double get subtotal => items.fold<double>(0, (s, i) => s + i.subtotal);
+  double get subtotal =>
+      items.fold<double>(0, (total, item) => total + item.subtotal);
 
-  /// Total final con el descuento aplicado (nunca menor a 0).
   double get total =>
       (subtotal - discount).clamp(0, double.infinity).toDouble();
 }
-
-// ---------------------------------------------------------------------------
-// Widgets auxiliares
-// ---------------------------------------------------------------------------
 
 class _SaleTile extends StatelessWidget {
   final String title;
@@ -431,19 +582,14 @@ class _SaleTile extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Ventana "Detalles de la venta"
-// ---------------------------------------------------------------------------
-
 class _SaleDetailDialog extends StatelessWidget {
   final Sale sale;
 
   const _SaleDetailDialog({required this.sale});
 
-  /// Formato d/M/aa (ej. 1/12/26).
-  String _formatFecha(DateTime d) {
-    final yy = (d.year % 100).toString().padLeft(2, '0');
-    return '${d.day}/${d.month}/$yy';
+  String _formatFecha(DateTime date) {
+    final year = (date.year % 100).toString().padLeft(2, '0');
+    return '${date.day}/${date.month}/$year';
   }
 
   Widget _line(String label, String value) {
@@ -460,8 +606,6 @@ class _SaleDetailDialog extends StatelessWidget {
     );
   }
 
-  /// Renglón de un producto cuando la venta tiene varios:
-  /// "2pz Nombre ........ $100.00" y debajo el precio unitario.
   Widget _itemLine(SaleItem item) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -519,7 +663,6 @@ class _SaleDetailDialog extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // ---------- Encabezado ----------
               const Text(
                 'Detalles de la venta:',
                 textAlign: TextAlign.center,
@@ -535,16 +678,16 @@ class _SaleDetailDialog extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 20, color: Colors.white70),
               ),
-
               const SizedBox(height: 16),
-
               if (sale.items.length <= 1)
-                _line('Producto:',
-                    sale.items.isEmpty ? 'Sin especificar' : sale.items.first.product)
+                _line(
+                  'Producto:',
+                  sale.items.isEmpty
+                      ? 'Sin especificar'
+                      : sale.items.first.product,
+                )
               else
                 _line('Productos:', '${sale.items.length}'),
-
-              // ---------- Foto (opcional) ----------
               Container(
                 height: 120,
                 margin: const EdgeInsets.symmetric(vertical: 8),
@@ -567,13 +710,12 @@ class _SaleDetailDialog extends StatelessWidget {
                         ),
                       ),
               ),
-
               const SizedBox(height: 8),
-
-              // ---------- Datos ----------
               if (sale.items.length <= 1) ...[
-                _line('Cantidad:',
-                    '${sale.items.isEmpty ? 1 : sale.items.first.quantity}pz'),
+                _line(
+                  'Cantidad:',
+                  '${sale.items.isEmpty ? 1 : sale.items.first.quantity}pz',
+                ),
                 _line(
                   'Precio unitario:',
                   '\$${(sale.items.isEmpty ? 0 : sale.items.first.unitPrice).toStringAsFixed(2)}',
@@ -587,10 +729,7 @@ class _SaleDetailDialog extends StatelessWidget {
               _line('Fecha:', _formatFecha(sale.date)),
               _line('Método del pago:', sale.paymentMethod),
               _line('Cliente:', sale.clientName),
-
               const SizedBox(height: 28),
-
-              // ---------- Precio total (ya con descuento) ----------
               FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(

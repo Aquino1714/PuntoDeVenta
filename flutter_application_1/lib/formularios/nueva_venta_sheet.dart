@@ -1,29 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+
 import '../colors/colors.dart';
 import '../widgets/sheet_handle.dart';
 import '../widgets/selectores.dart';
 import '../data/data.dart' show Cliente;
 import '../screens/inventario/inventario.dart' show Producto;
 
-/// Hoja inferior (bottom sheet) para registrar una nueva venta: permite
-/// agregar uno o varios productos (cada uno con su cantidad), elegir el
-/// cliente, aplicar un descuento y ver el total.
-///
-/// Uso:
-/// ```dart
-/// final sale = await showModalBottomSheet<Map<String, dynamic>>(
-///   context: context,
-///   isScrollControlled: true,
-///   backgroundColor: Colors.transparent,
-///   builder: (_) => const NewSaleSheet(),
-/// );
-/// ```
-/// Devuelve un Map con la venta, o null si el usuario cierra la hoja.
-///
-/// El Map incluye `articulos`: una lista con un Map por producto
-/// (`producto`, `cantidad`, `precioUnitario`, `subtotal`), además de
-/// `subtotal`, `descuento`, `total`, `fecha` y `cliente`.
 class NewSaleSheet extends StatefulWidget {
   const NewSaleSheet({super.key});
 
@@ -32,61 +15,54 @@ class NewSaleSheet extends StatefulWidget {
 }
 
 class _NewSaleSheetState extends State<NewSaleSheet> {
-  /// Productos agregados a la venta (cada uno con su cantidad).
   final List<_LineaVenta> _lineas = [];
-
-  /// Productos quitados de la venta: se guardan solo para liberar sus
-  /// controladores de texto al cerrar la hoja.
   final List<_LineaVenta> _descartadas = [];
 
-  /// Cliente elegido en la lista de búsqueda.
   Cliente? _cliente;
+  String _metodoPago = 'efectivo';
+  String _creditoPlazo = '15_dias';
 
   final DateTime _fecha = DateTime.now();
-
-  /// Campo de texto del descuento (en pesos).
   final TextEditingController _descuentoCtrl = TextEditingController();
 
   @override
   void dispose() {
     _descuentoCtrl.dispose();
+
     for (final l in _lineas) {
       l.dispose();
     }
+
     for (final l in _descartadas) {
       l.dispose();
     }
+
     super.dispose();
   }
 
-  /// Subtotal de la venta: suma de (precio unitario x cantidad) de cada producto.
   double get _subtotal => _lineas.fold<double>(0, (s, l) => s + l.subtotal);
 
-  /// Total de piezas en la venta.
   int get _piezas => _lineas.fold<int>(0, (s, l) => s + l.cantidad);
 
-  /// Descuento capturado por el usuario (0 si está vacío o inválido).
   double get _descuento => double.tryParse(_descuentoCtrl.text) ?? 0;
 
-  /// Total final con el descuento aplicado (nunca menor a 0).
-  double get _total => (_subtotal - _descuento).clamp(0, double.infinity).toDouble();
+  double get _total =>
+      (_subtotal - _descuento).clamp(0, double.infinity).toDouble();
 
-  /// Fecha de la venta en formato dd/mm/aaaa.
   String get _fechaTexto {
     final d = _fecha.day.toString().padLeft(2, '0');
     final m = _fecha.month.toString().padLeft(2, '0');
     return '$d/$m/${_fecha.year}';
   }
 
-  /// Abre la lista de productos guardados y agrega el elegido a la venta
-  /// con su precio de venta. Si ya estaba agregado, suma una pieza.
   Future<void> _searchProduct() async {
     final elegido = await elegirProducto(context);
+
     if (elegido == null || !mounted) return;
+
     setState(() {
-      final i = _lineas.indexWhere((l) =>
-          l.producto.nombre == elegido.nombre &&
-          l.producto.codigoBarras == elegido.codigoBarras);
+      final i = _lineas.indexWhere((l) => l.producto.id == elegido.id);
+
       if (i >= 0) {
         _lineas[i].setCantidad(_lineas[i].cantidad + 1);
       } else {
@@ -95,41 +71,77 @@ class _NewSaleSheetState extends State<NewSaleSheet> {
     });
   }
 
-  /// Abre la lista de clientes guardados.
   Future<void> _searchClient() async {
     final elegido = await elegirCliente(context);
+
     if (elegido == null || !mounted) return;
+
     setState(() => _cliente = elegido);
   }
 
-  /// Cierra la hoja y devuelve los datos de la venta (productos con su
-  /// cantidad, subtotal, descuento, total, fecha y cliente).
   void _confirm() {
+    if (_lineas.isEmpty) {
+      _aviso('Agrega al menos un producto.');
+      return;
+    }
+
+    if (_lineas.any((l) => l.producto.id == null)) {
+      _aviso('Uno de los productos no tiene un ID válido.');
+      return;
+    }
+
+    if (_lineas.any((l) => l.cantidad <= 0)) {
+      _aviso('Todas las cantidades deben ser mayores a cero.');
+      return;
+    }
+
+    if (_descuento < 0 || _descuento >= _subtotal) {
+      if (_descuento > 0) {
+        _aviso('El descuento debe ser menor que el subtotal.');
+        return;
+      }
+    }
+
+    if (_metodoPago == 'credito' && _cliente == null) {
+      _aviso('Selecciona un cliente para vender a crédito.');
+      return;
+    }
+
+    if (_total <= 0) {
+      _aviso('El total de la venta debe ser mayor a cero.');
+      return;
+    }
+
     Navigator.pop(context, {
       'articulos': [
         for (final l in _lineas)
           {
+            'productoId': l.producto.id!,
             'producto': l.producto.nombre,
             'cantidad': l.cantidad,
             'precioUnitario': l.precioUnitario,
             'subtotal': l.subtotal,
           },
       ],
-      // Resumen (compatibilidad): nombres unidos y total de piezas.
-      'producto': _lineas.isEmpty
-          ? null
-          : _lineas.map((l) => l.producto.nombre).join(', '),
+      'producto': _lineas.map((l) => l.producto.nombre).join(', '),
       'cantidad': _piezas,
       'subtotal': _subtotal,
       'descuento': _descuento,
       'total': _total,
-      'fecha': _fecha,
+      'fecha': _fecha.toIso8601String(),
+      'clienteId': _cliente?.id,
       'cliente': _cliente?.fullName,
+      'metodoPago': _metodoPago,
+      'creditoPlazo': _creditoPlazo,
     });
   }
 
-  /// Botón blanco de borde y esquinas muy redondeadas, usado para
-  /// "Buscar producto" y "Buscar cliente".
+  void _aviso(String mensaje) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(mensaje)));
+  }
+
   Widget _outlinedPill(String label, VoidCallback onPressed) {
     return SizedBox(
       height: 58,
@@ -155,7 +167,6 @@ class _NewSaleSheetState extends State<NewSaleSheet> {
     );
   }
 
-  /// Botón circular con ícono, usado para sumar o restar cantidad.
   Widget _circleButton(
     IconData icon,
     VoidCallback onTap, {
@@ -180,10 +191,9 @@ class _NewSaleSheetState extends State<NewSaleSheet> {
     );
   }
 
-  /// Tarjeta de un producto agregado: nombre, precio unitario, cantidad
-  /// (con + y -), total de la línea y botón para quitarlo de la venta.
   Widget _lineaCard(int i) {
     final l = _lineas[i];
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Container(
@@ -212,9 +222,16 @@ class _NewSaleSheetState extends State<NewSaleSheet> {
                 IconButton(
                   tooltip: 'Quitar producto',
                   padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+                  constraints: const BoxConstraints.tightFor(
+                    width: 36,
+                    height: 36,
+                  ),
                   icon: const Icon(Icons.close, color: Colors.white, size: 24),
-                  onPressed: () => setState(() => _descartadas.add(_lineas.removeAt(i))),
+                  onPressed: () {
+                    setState(() {
+                      _descartadas.add(_lineas.removeAt(i));
+                    });
+                  },
                 ),
               ],
             ),
@@ -231,7 +248,9 @@ class _NewSaleSheetState extends State<NewSaleSheet> {
                     Icons.remove,
                     () {
                       if (l.cantidad > 1) {
-                        setState(() => l.setCantidad(l.cantidad - 1));
+                        setState(() {
+                          l.setCantidad(l.cantidad - 1);
+                        });
                       }
                     },
                     size: 40,
@@ -239,7 +258,6 @@ class _NewSaleSheetState extends State<NewSaleSheet> {
                     borderWidth: 2,
                   ),
                   const SizedBox(width: 8),
-                  // Cantidad editable: toca el recuadro y escribe con el teclado numérico.
                   Container(
                     width: 96,
                     height: 40,
@@ -258,19 +276,18 @@ class _NewSaleSheetState extends State<NewSaleSheet> {
                             textAlignVertical: TextAlignVertical.center,
                             cursorColor: Colors.white,
                             inputFormatters: [
-                              // Solo dígitos, máximo 6 (hasta 999,999 piezas).
                               FilteringTextInputFormatter.digitsOnly,
                               LengthLimitingTextInputFormatter(6),
                             ],
-                            // Al tocar, selecciona todo para escribir encima.
-                            onTap: () => l.ctrl.selection = TextSelection(
-                              baseOffset: 0,
-                              extentOffset: l.ctrl.text.length,
-                            ),
-                            // Solo acepta cantidades mayores a 0; si queda
-                            // vacío o en 0 se conserva la cantidad anterior.
+                            onTap: () {
+                              l.ctrl.selection = TextSelection(
+                                baseOffset: 0,
+                                extentOffset: l.ctrl.text.length,
+                              );
+                            },
                             onChanged: (t) {
                               final n = int.tryParse(t);
+
                               if (n != null && n > 0) {
                                 setState(() => l.cantidad = n);
                               }
@@ -285,7 +302,10 @@ class _NewSaleSheetState extends State<NewSaleSheet> {
                               border: InputBorder.none,
                               enabledBorder: InputBorder.none,
                               focusedBorder: InputBorder.none,
-                              contentPadding: EdgeInsets.only(left: 8, right: 2),
+                              contentPadding: EdgeInsets.only(
+                                left: 8,
+                                right: 2,
+                              ),
                             ),
                           ),
                         ),
@@ -337,8 +357,6 @@ class _NewSaleSheetState extends State<NewSaleSheet> {
     );
   }
 
-  /// Campo de texto con el mismo estilo de los demás controles
-  /// (borde blanco grueso y esquinas muy redondeadas).
   Widget _descuentoField() {
     const border = OutlineInputBorder(
       borderRadius: BorderRadius.all(Radius.circular(33)),
@@ -351,7 +369,6 @@ class _NewSaleSheetState extends State<NewSaleSheet> {
         controller: _descuentoCtrl,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         inputFormatters: [
-          // Solo números con hasta 2 decimales.
           FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
         ],
         onChanged: (_) => setState(() {}),
@@ -387,149 +404,236 @@ class _NewSaleSheetState extends State<NewSaleSheet> {
     );
   }
 
+  Widget _selectorPago() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'Método de pago',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+          ),
+        ),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          initialValue: _metodoPago,
+          dropdownColor: AppColors.primary,
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.all(Radius.circular(25)),
+              borderSide: BorderSide(color: Colors.white, width: 2),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.all(Radius.circular(25)),
+              borderSide: BorderSide(color: Colors.white, width: 2),
+            ),
+          ),
+          items: const [
+            DropdownMenuItem(value: 'efectivo', child: Text('Efectivo')),
+            DropdownMenuItem(
+              value: 'transferencia',
+              child: Text('Transferencia'),
+            ),
+            DropdownMenuItem(value: 'credito', child: Text('Crédito')),
+          ],
+          onChanged: (value) {
+            if (value != null) {
+              setState(() => _metodoPago = value);
+            }
+          },
+        ),
+        if (_metodoPago == 'credito') ...[
+          const SizedBox(height: 14),
+          const Text(
+            'Plazo del crédito',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String>(
+            initialValue: _creditoPlazo,
+            dropdownColor: AppColors.primary,
+            style: const TextStyle(color: Colors.white),
+            decoration: const InputDecoration(
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.all(Radius.circular(25)),
+                borderSide: BorderSide(color: Colors.white, width: 2),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.all(Radius.circular(25)),
+                borderSide: BorderSide(color: Colors.white, width: 2),
+              ),
+            ),
+            items: const [
+              DropdownMenuItem(value: '15_dias', child: Text('15 días')),
+              DropdownMenuItem(value: '1_mes', child: Text('1 mes')),
+            ],
+            onChanged: (value) {
+              if (value != null) {
+                setState(() => _creditoPlazo = value);
+              }
+            },
+          ),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final keyboard = media.viewInsets.bottom;
 
-    // La hoja ocupa el 85% de la pantalla, pero se encoge si el teclado
-    // está abierto para no quedar tapada.
     final maxHeight = media.size.height - keyboard - media.padding.top;
-    final sheetHeight = (media.size.height * 0.85).clamp(0.0, maxHeight).toDouble();
 
-    return SheetDragScope(child: Padding(
-      padding: EdgeInsets.only(bottom: keyboard),
-      child: Container(
-        height: sheetHeight,
-        decoration: const BoxDecoration(
-          color: AppColors.primary,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(33)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: LayoutBuilder(
-            builder: (context, constraints) => SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                child: IntrinsicHeight(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // ---------- Barra superior (arrastra hacia abajo para cerrar) ----------
-                      const SheetHandle(),
+    final sheetHeight = (media.size.height * 0.85)
+        .clamp(0.0, maxHeight)
+        .toDouble();
 
-                      const Text(
-                        '+ Nueva venta',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                        ),
-                      ),
-
-                      const SizedBox(height: 14),
-                      Container(height: 1.5, color: Colors.white),
-                      const SizedBox(height: 24),
-
-                      // ---------- Productos de la venta ----------
-                      _outlinedPill(
-                        _lineas.isEmpty ? 'Buscar producto' : '+ Agregar otro producto',
-                        _searchProduct,
-                      ),
-                      if (_lineas.isNotEmpty) ...[
-                        const SizedBox(height: 14),
-                        for (var i = 0; i < _lineas.length; i++) _lineaCard(i),
-                      ],
-
-                      const SizedBox(height: 12),
-                      _outlinedPill(_cliente?.fullName ?? 'Buscar cliente', _searchClient),
-
-                      const SizedBox(height: 20),
-
-                      // ---------- Descuento ----------
-                      _descuentoField(),
-
-                      const SizedBox(height: 20),
-
-                      Text(
-                        'Fecha: $_fechaTexto',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
-                      ),
-
-                      const Spacer(),
-                      const SizedBox(height: 24),
-
-                      // Subtotal y descuento (solo si hay descuento).
-                      if (_descuento > 0) ...[
-                        Text(
-                          'Subtotal: \$${_subtotal.toStringAsFixed(2)}',
+    return SheetDragScope(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: keyboard),
+        child: Container(
+          height: sheetHeight,
+          decoration: const BoxDecoration(
+            color: AppColors.primary,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(33)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: IntrinsicHeight(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const SheetHandle(),
+                        const Text(
+                          '+ Nueva venta',
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white70,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Descuento: -\$${_descuento.toStringAsFixed(2)}',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white70,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                      ],
-
-                      // Total final (ya con descuento).
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          '\$ ${_total.toStringAsFixed(2)}',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 40,
+                          style: TextStyle(
+                            fontSize: 22,
                             fontWeight: FontWeight.bold,
                             color: Colors.white,
                           ),
                         ),
-                      ),
+                        const SizedBox(height: 14),
+                        Container(height: 1.5, color: Colors.white),
+                        const SizedBox(height: 24),
 
-                      const SizedBox(height: 20),
+                        _outlinedPill(
+                          _lineas.isEmpty
+                              ? 'Buscar producto'
+                              : '+ Agregar otro producto',
+                          _searchProduct,
+                        ),
 
-                      SizedBox(
-                        height: 66,
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.white,
-                            foregroundColor: AppColors.primary,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(33),
+                        if (_lineas.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          for (var i = 0; i < _lineas.length; i++)
+                            _lineaCard(i),
+                        ],
+
+                        const SizedBox(height: 12),
+                        _outlinedPill(
+                          _cliente?.fullName ?? 'Buscar cliente',
+                          _searchClient,
+                        ),
+
+                        const SizedBox(height: 20),
+
+                        _selectorPago(),
+
+                        const SizedBox(height: 20),
+                        _descuentoField(),
+
+                        const SizedBox(height: 20),
+
+                        Text(
+                          'Fecha: $_fechaTexto',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+
+                        const Spacer(),
+                        const SizedBox(height: 24),
+
+                        if (_descuento > 0) ...[
+                          Text(
+                            'Subtotal: \$${_subtotal.toStringAsFixed(2)}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white70,
                             ),
                           ),
-                          onPressed: _confirm,
-                          child: const Text(
-                            'Confirmar venta',
-                            style: TextStyle(
-                              fontSize: 22,
+                          const SizedBox(height: 4),
+                          Text(
+                            'Descuento: -\$${_descuento.toStringAsFixed(2)}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white70,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            '\$ ${_total.toStringAsFixed(2)}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 40,
                               fontWeight: FontWeight.bold,
-                              color: AppColors.primary,
+                              color: Colors.white,
                             ),
                           ),
                         ),
-                      ),
 
-                      const SizedBox(height: 32),
-                    ],
+                        const SizedBox(height: 20),
+
+                        SizedBox(
+                          height: 66,
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: AppColors.primary,
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(33),
+                              ),
+                            ),
+                            onPressed: _confirm,
+                            child: const Text(
+                              'Confirmar venta',
+                              style: TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.primary,
+                              ),
+                            ),
+                          ),
+                        ),
+
+                        const SizedBox(height: 32),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -537,30 +641,26 @@ class _NewSaleSheetState extends State<NewSaleSheet> {
           ),
         ),
       ),
-    ));
+    );
   }
 }
 
-/// Un producto dentro de la venta, con la cantidad que se lleva el cliente.
 class _LineaVenta {
   final Producto producto;
   int cantidad;
 
-  /// Controlador y foco del campo de cantidad (se puede escribir con el
-  /// teclado numérico).
   final TextEditingController ctrl;
   final FocusNode focus = FocusNode();
 
   _LineaVenta(this.producto, [this.cantidad = 1])
-      : ctrl = TextEditingController(text: '$cantidad') {
-    // Al salir del campo, muestra de nuevo la cantidad válida (por si
-    // quedó vacío o en 0).
+    : ctrl = TextEditingController(text: '$cantidad') {
     focus.addListener(() {
-      if (!focus.hasFocus) ctrl.text = '$cantidad';
+      if (!focus.hasFocus) {
+        ctrl.text = '$cantidad';
+      }
     });
   }
 
-  /// Cambia la cantidad (con los botones + y -) y actualiza el campo.
   void setCantidad(int n) {
     cantidad = n;
     ctrl.text = '$n';
@@ -572,5 +672,6 @@ class _LineaVenta {
   }
 
   double get precioUnitario => producto.precioVenta;
+
   double get subtotal => precioUnitario * cantidad;
 }

@@ -1,11 +1,11 @@
+
 import 'package:material_ui/material_ui.dart';
+
 import 'colors/colors.dart';
 import 'data/data.dart';
 import 'screens/acceso/home_screen.dart';
 import 'database/database_helper.dart';
-
-/// Punto de entrada de la app: carga los datos guardados en el dispositivo
-/// y arranca Flutter con [MyApp].
+import 'navigation/route_observer.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -15,17 +15,23 @@ Future<void> main() async {
   runApp(const MyApp());
 }
 
-/// Widget raíz de la aplicación.
-/// Define el título, el tema (Material 3 con el color primario de la app)
-/// y la pantalla inicial, que es [HomeScreen].
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorObservers: [appRouteObserver],
       title: 'My Business',
       debugShowCheckedModeBanner: false,
+
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+
+      supportedLocales: const [
+        Locale('es'),
+        Locale('en'),
+      ],
+
       theme: ThemeData(
         useMaterial3: true,
         colorSchemeSeed: AppColors.primary,
@@ -35,14 +41,20 @@ class MyApp extends StatelessWidget {
           style: OutlinedButton.styleFrom(
             shape: const StadiumBorder(),
             foregroundColor: AppColors.primary,
-            side: const BorderSide(color: AppColors.primary, width: 1.4),
+            side: const BorderSide(
+              color: AppColors.primary,
+              width: 1.4,
+            ),
             minimumSize: const Size(0, 44),
           ),
         ),
         elevatedButtonTheme: ElevatedButtonThemeData(
-          style: ElevatedButton.styleFrom(shape: const StadiumBorder()),
+          style: ElevatedButton.styleFrom(
+            shape: const StadiumBorder(),
+          ),
         ),
       ),
+
       home: const HomeScreen(),
     );
   }

@@ -4,6 +4,7 @@ class Venta {
   final int? ventaClienteId;
   final String ventaFecha;
   final double ventaTotal;
+  final double ventaDescuento;
   final String ventaMetodoPago;
   final double ventaMontoPagado;
 
@@ -13,6 +14,7 @@ class Venta {
     this.ventaClienteId,
     required this.ventaFecha,
     this.ventaTotal = 0.0,
+    this.ventaDescuento = 0.0,
     required this.ventaMetodoPago,
     this.ventaMontoPagado = 0.0,
   });
@@ -29,6 +31,7 @@ class Venta {
       ventaClienteId: map['venta_cliente_id'] as int?,
       ventaFecha: map['venta_fecha'] as String? ?? '',
       ventaTotal: (map['venta_total'] as num?)?.toDouble() ?? 0.0,
+      ventaDescuento: (map['venta_descuento'] as num?)?.toDouble() ?? 0.0,
       ventaMetodoPago: map['venta_metodo_pago'] as String? ?? '',
       ventaMontoPagado: (map['venta_monto_pagado'] as num?)?.toDouble() ?? 0.0,
     );
@@ -41,6 +44,7 @@ class Venta {
       'venta_cliente_id': ventaClienteId,
       'venta_fecha': ventaFecha,
       'venta_total': ventaTotal,
+      'venta_descuento': ventaDescuento,
       'venta_metodo_pago': ventaMetodoPago,
       'venta_monto_pagado': ventaMontoPagado,
     };
@@ -52,6 +56,7 @@ class Venta {
     int? ventaClienteId,
     String? ventaFecha,
     double? ventaTotal,
+    double? ventaDescuento,
     String? ventaMetodoPago,
     double? ventaMontoPagado,
   }) {
@@ -61,6 +66,7 @@ class Venta {
       ventaClienteId: ventaClienteId ?? this.ventaClienteId,
       ventaFecha: ventaFecha ?? this.ventaFecha,
       ventaTotal: ventaTotal ?? this.ventaTotal,
+      ventaDescuento: ventaDescuento ?? this.ventaDescuento,
       ventaMetodoPago: ventaMetodoPago ?? this.ventaMetodoPago,
       ventaMontoPagado: ventaMontoPagado ?? this.ventaMontoPagado,
     );

@@ -1,125 +1,195 @@
 import 'package:material_ui/material_ui.dart';
-import '../data/data.dart';
+
+import '../database/sesion_usuario.dart';
+import '../models/cliente.dart' as modelo;
+import '../repositories/cliente_repository.dart';
 import '../utils/validators.dart';
 import '../widgets/widgets.dart';
 
-/// Crea un cliente, o edita uno existente si se pasa [editar].
 class NuevoClienteScreen extends StatefulWidget {
-  final Cliente? editar;
+  final modelo.Cliente? editar;
+
   const NuevoClienteScreen({super.key, this.editar});
+
   @override
   State<NuevoClienteScreen> createState() => _NuevoClienteScreenState();
 }
 
 class _NuevoClienteScreenState extends State<NuevoClienteScreen> {
   final _form = GlobalKey<FormState>();
-  static const _plazos = [8, 15, 30];
-  late final Cliente? _cli = widget.editar;
+  final _repository = ClienteRepository();
 
-  late final _nombre = TextEditingController(text: _cli?.nombre ?? '');
-  late final _apP = TextEditingController(text: _cli?.apPaterno ?? '');
-  late final _apM = TextEditingController(text: _cli?.apMaterno ?? '');
-  late final _telefono = TextEditingController(text: _cli?.telefono ?? '');
-  late final _correo = TextEditingController(text: _cli?.correo ?? '');
-  late final _direccion = TextEditingController(text: _cli?.direccion ?? '');
+  late final TextEditingController _nombre;
+  late final TextEditingController _apP;
+  late final TextEditingController _apM;
+  late final TextEditingController _telefono;
+  late final TextEditingController _correo;
+  late final TextEditingController _direccion;
 
-  late int _tipo = (_cli?.tipoPago ?? 'Contado') == 'Crédito' ? 1 : 0;
-  late int _plazo = _cli == null
-      ? 1
-      : (!_plazos.contains(_cli.plazo) ? 1 : _plazos.indexOf(_cli.plazo));
+  late int _tipo;
+  bool _guardando = false;
+
+  modelo.Cliente? get _cliente => widget.editar;
+
+  @override
+  void initState() {
+    super.initState();
+    final c = _cliente;
+
+    _nombre = TextEditingController(text: c?.clienteNombre ?? '');
+    _apP = TextEditingController(text: c?.clienteApellidoPaterno ?? '');
+    _apM = TextEditingController(text: c?.clienteApellidoMaterno ?? '');
+    _telefono = TextEditingController(text: c?.clienteTelefono ?? '');
+    _correo = TextEditingController(text: c?.clienteCorreo ?? '');
+    _direccion = TextEditingController(text: c?.clienteDireccion ?? '');
+
+    _tipo = c?.clienteTipoPagoHabitual == 'Crédito' ? 1 : 0;
+  }
 
   @override
   void dispose() {
-    for (final c in [_nombre, _apP, _apM, _telefono, _correo, _direccion]) {
-      c.dispose();
-    }
+    _nombre.dispose();
+    _apP.dispose();
+    _apM.dispose();
+    _telefono.dispose();
+    _correo.dispose();
+    _direccion.dispose();
     super.dispose();
   }
 
-  void _guardar() {
-    if (!_form.currentState!.validate()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Revisa los campos marcados en rojo')));
+  Future<void> _guardar() async {
+    if (_guardando || !_form.currentState!.validate()) return;
+
+    final negocioId = SesionUsuario.negocioId;
+    if (negocioId == null || negocioId <= 0) {
+      _mensaje('No hay un negocio seleccionado.');
       return;
     }
-    final tipo = _tipo == 1 ? 'Crédito' : 'Contado';
-    if (_cli == null) {
-      final id = store.nextId();
-      store.addCliente(Cliente(
-        id: id,
-        nombre: _nombre.text.trim(),
-        apPaterno: _apP.text.trim(),
-        apMaterno: _apM.text.trim(),
-        telefono: _telefono.text,
-        correo: _correo.text.trim(),
-        direccion: _direccion.text.trim(),
-        tipoPago: tipo,
-        plazo: _plazos[_plazo],
-        folio: tipo == 'Crédito' ? 'CR-${id - 4497}' : '',
-      ));
-    } else {
-      _cli
-        ..nombre = _nombre.text.trim()
-        ..apPaterno = _apP.text.trim()
-        ..apMaterno = _apM.text.trim()
-        ..telefono = _telefono.text
-        ..correo = _correo.text.trim()
-        ..direccion = _direccion.text.trim()
-        ..tipoPago = tipo
-        ..plazo = _plazos[_plazo];
-      if (tipo == 'Crédito' && _cli.folio.isEmpty) _cli.folio = 'CR-${_cli.id - 4497}';
-      store.changed();
+
+    final cliente = modelo.Cliente(
+      clienteId: _cliente?.clienteId,
+      clienteNegocioId: negocioId,
+      clienteNombre: _nombre.text.trim(),
+      clienteApellidoPaterno: _apP.text.trim(),
+      clienteApellidoMaterno: _apM.text.trim(),
+      clienteTelefono: _telefono.text.trim(),
+      clienteCorreo: _correo.text.trim(),
+      clienteDireccion: _direccion.text.trim(),
+      clienteTipoPagoHabitual: _tipo == 1 ? 'Crédito' : 'Contado',
+      clienteActivo: _cliente?.clienteActivo ?? true,
+    );
+
+    setState(() => _guardando = true);
+
+    try {
+      if (_cliente == null) {
+        await _repository.registrar(cliente);
+      } else {
+        await _repository.actualizar(cliente);
+      }
+
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (e) {
+      _mensaje(
+        e is StateError
+            ? e.message.toString()
+            : 'No se pudo guardar el cliente: $e',
+      );
+    } finally {
+      if (mounted) setState(() => _guardando = false);
     }
-    saveAndBack(context, _cli == null ? 'Cliente guardado' : 'Cliente actualizado');
+  }
+
+  void _mensaje(String mensaje) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(mensaje)));
   }
 
   @override
-  Widget build(BuildContext context) => AppScaffold(
-        child: ScreenBody(children: [
+  Widget build(BuildContext context) {
+    final editando = _cliente != null;
+
+    return AppScaffold(
+      child: ScreenBody(
+        children: [
           AppHeader(
-              title: _cli == null ? 'Nuevo cliente' : 'Editar cliente',
-              subtitle: 'Registra un cliente en Comercial Centro',
-              back: true),
+            title: editando ? 'Editar cliente' : 'Nuevo cliente',
+            subtitle: 'Registra un cliente en tu negocio',
+            back: true,
+          ),
           Form(
             key: _form,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const SectionTitle('Datos del cliente'),
-              LabeledField('Nombre *', 'Ana', controller: _nombre, validator: V.nombre),
-              FieldRow(
-                LabeledField('Apellido paterno *', 'López',
-                    controller: _apP, validator: V.nombre),
-                LabeledField('Apellido materno', 'Martínez', controller: _apM),
-              ),
-              LabeledField('Teléfono * (10 dígitos)', '5512345678',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SectionTitle('Datos del cliente'),
+                LabeledField(
+                  'Nombre *',
+                  'Ana',
+                  controller: _nombre,
+                  validator: V.nombre,
+                ),
+                FieldRow(
+                  LabeledField(
+                    'Apellido paterno *',
+                    'López',
+                    controller: _apP,
+                    validator: V.nombre,
+                  ),
+                  LabeledField(
+                    'Apellido materno',
+                    'Martínez',
+                    controller: _apM,
+                  ),
+                ),
+                LabeledField(
+                  'Teléfono * (10 dígitos)',
+                  '5512345678',
                   controller: _telefono,
-                  validator: (v) =>
-                      V.telefono(v) ??
-                      (store.telefonoClienteExiste(v!, exceptId: _cli?.id)
-                          ? 'Este teléfono ya está registrado'
-                          : null),
+                  validator: V.telefono,
                   keyboardType: TextInputType.phone,
-                  inputFormatters: V.phoneFormatters),
-              LabeledField('Correo electrónico *', 'correo@ejemplo.com',
+                  inputFormatters: V.phoneFormatters,
+                ),
+                LabeledField(
+                  'Correo electrónico *',
+                  'correo@ejemplo.com',
                   controller: _correo,
-                  validator: (v) =>
-                      V.correo(v) ??
-                      (store.correoClienteExiste(v!, exceptId: _cli?.id)
-                          ? 'Este correo ya está registrado'
-                          : null),
+                  validator: V.correo,
                   keyboardType: TextInputType.emailAddress,
-                  inputFormatters: V.noSpaces),
-              LabeledField('Dirección', 'Calle, número y colonia', controller: _direccion),
-              const SectionTitle('Condiciones de pago'),
-              Segmented('Tipo de pago', const ['Contado', 'Crédito'],
-                  selected: _tipo, onChanged: (i) => setState(() => _tipo = i)),
-              if (_tipo == 1)
-                Segmented('Plazo de crédito', const ['8 días', '15 días', '30 días'],
-                    selected: _plazo, onChanged: (i) => _plazo = i),
-              const SizedBox(height: 14),
-              PrimaryButton(_cli == null ? 'Guardar cliente' : 'Guardar cambios',
-                  onPressed: _guardar),
-            ]),
+                  inputFormatters: V.noSpaces,
+                ),
+                LabeledField(
+                  'Dirección',
+                  'Calle, número y colonia',
+                  controller: _direccion,
+                ),
+                const SectionTitle('Condiciones habituales de pago'),
+                Segmented(
+                  'Tipo de pago habitual',
+                  const ['Contado', 'Crédito'],
+                  selected: _tipo,
+                  onChanged: (i) => setState(() => _tipo = i),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'El plazo y el saldo se registran en cada venta a crédito.',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
+                ),
+                const SizedBox(height: 14),
+                PrimaryButton(
+                  _guardando
+                      ? 'Guardando...'
+                      : editando
+                      ? 'Guardar cambios'
+                      : 'Guardar cliente',
+                  onPressed: _guardando ? null : _guardar,
+                ),
+              ],
+            ),
           ),
-        ]),
-      );
+        ],
+      ),
+    );
+  }
 }

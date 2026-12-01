@@ -18,7 +18,7 @@ Future<Database> abrirBaseDeDatos() async {
 
   return openDatabase(
     ruta,
-    version: 9,
+  version: 10,
 
     onConfigure: (db) async {
       await db.execute('PRAGMA foreign_keys = ON');
@@ -431,9 +431,29 @@ Future<Database> abrirBaseDeDatos() async {
             REFERENCES negocios(negocio_id)
         )
       ''');
+            // La columna de descuento también se agrega en instalaciones nuevas.
+      await db.execute('''
+        ALTER TABLE ventas
+        ADD COLUMN venta_descuento REAL NOT NULL DEFAULT 0
+      ''');
     },
 
     onUpgrade: (db, oldVersion, newVersion) async {
+            // MIGRACIÓN A VERSIÓN 10: descuento en ventas.
+      if (oldVersion < 10) {
+        final columnas = await db.rawQuery('PRAGMA table_info(ventas)');
+
+        final existeDescuento = columnas.any(
+          (columna) => columna['name'] == 'venta_descuento',
+        );
+
+        if (!existeDescuento) {
+          await db.execute('''
+            ALTER TABLE ventas
+            ADD COLUMN venta_descuento REAL NOT NULL DEFAULT 0
+          ''');
+        }
+      }
       // MIGRACIÓN A VERSIÓN 4
       if (oldVersion < 4) {
         await db.execute('''

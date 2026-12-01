@@ -1,67 +1,186 @@
 import 'package:material_ui/material_ui.dart';
-import '../../data/data.dart';
-import '../../widgets/widgets.dart';
+
+import '../../models/cliente.dart' as modelo;
+import '../../repositories/cliente_repository.dart';
 import '../../formularios/registrar_abono_screen.dart';
 import '../../formularios/nuevo_cliente_screen.dart';
+import '../../widgets/widgets.dart';
 
-class FichaClienteSaldoScreen extends StatelessWidget {
-  final Cliente cliente;
+class FichaClienteSaldoScreen extends StatefulWidget {
+  final modelo.Cliente cliente;
+
   const FichaClienteSaldoScreen({super.key, required this.cliente});
+
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-        animation: store,
-        builder: (context, _) {
-          final c = cliente;
-          return AppScaffold(
-            child: ScreenBody(children: [
-              const AppHeader(title: 'Ficha de Cliente', back: true),
-              ProfileHeader(c.fullName, 'ID ${c.id} · Cliente activo'),
-              InfoBox(children: [
-                InfoRow('Teléfono', phoneFmt(c.telefono)),
-                InfoRow('Correo', c.correo),
-                InfoRow('Dirección', c.direccion.isEmpty ? '—' : c.direccion),
-              ]),
-              Row(children: [
-                Expanded(
-                    child: OutlinedButton.icon(
-                        onPressed: () {},
-                        icon: const Icon(Icons.call_outlined, size: 16),
-                        label: const Text('Llamar', style: TextStyle(fontSize: 12)))),
-                const SizedBox(width: 10),
-                Expanded(
-                    child: OutlinedButton.icon(
-                        onPressed: () {},
-                        icon: const Icon(Icons.chat_bubble_outline, size: 16),
-                        label: const Text('Contacto', style: TextStyle(fontSize: 12)))),
-              ]),
-              DarkAmount(
-                  label: 'Saldo pendiente · ${DateTime.now().year}',
-                  amount: money(c.saldo),
-                  footer: 'Crédito disponible: ${money(c.limite - c.saldo)}'),
-              SectionTitle('Crédito ${c.folio}'),
-              InfoBox(children: [
-                InfoRow('Límite de crédito', money(c.limite)),
-                InfoRow('Saldo actual', money(c.saldo)),
-                InfoRow('Plazo', '${c.plazo} días'),
-                InfoRow('Abonos registrados', '${c.abonos.length}'),
-              ]),
-              if (c.abonos.isNotEmpty) ...[
-                const SectionTitle('Últimos abonos'),
-                InfoBox(children: [
-                  for (final m in c.abonos.take(5))
-                    InfoRow('${m.fecha} · ${m.titulo}', money(m.monto)),
-                ]),
-              ],
-              const SizedBox(height: 10),
-              PrimaryButton('Registrar abono',
-                  onPressed: () => go(context, RegistrarAbonoScreen(cliente: c))),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                onPressed: () => go(context, NuevoClienteScreen(editar: c)),
-                child: const Text('Editar cliente'),
-              ),
-            ]),
-          );
-        },
-      );
+  State<FichaClienteSaldoScreen> createState() =>
+      _FichaClienteSaldoScreenState();
 }
+
+class _FichaClienteSaldoScreenState extends State<FichaClienteSaldoScreen> {
+  final _repository = ClienteRepository();
+
+  late Future<List<Map<String, dynamic>>> _creditos;
+
+  @override
+  void initState() {
+    super.initState();
+    _cargar();
+  }
+
+  void _cargar() {
+    _creditos = _repository.obtenerCreditos(widget.cliente.clienteId!);
+  }
+
+  Future<void> _registrarAbono(int creditoId) async {
+    final resultado = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            RegistrarAbonoScreen(cliente: widget.cliente, creditoId: creditoId),
+      ),
+    );
+
+    if (resultado == true && mounted) {
+      setState(_cargar);
+    }
+  }
+
+  Future<void> _editar() async {
+    final resultado = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => NuevoClienteScreen(editar: widget.cliente),
+      ),
+    );
+
+    if (resultado == true && mounted) {
+      setState(_cargar);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cliente = widget.cliente;
+
+    return AppScaffold(
+      child: ScreenBody(
+        children: [
+          const AppHeader(title: 'Créditos del cliente', back: true),
+          ProfileHeader(cliente.nombreCompleto, 'ID ${cliente.clienteId}'),
+          InfoBox(
+            children: [
+              InfoRow('Teléfono', cliente.clienteTelefono ?? '—'),
+              InfoRow('Correo', cliente.clienteCorreo ?? '—'),
+            ],
+          ),
+          OutlinedButton.icon(
+            onPressed: _editar,
+            icon: const Icon(Icons.edit_outlined),
+            label: const Text('Editar cliente'),
+          ),
+          const SectionTitle('Saldo pendiente total'),
+          FutureBuilder<List<Map<String, dynamic>>>(
+            future: _creditos,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: CircularProgressIndicator());
+              }
+
+              if (snapshot.hasError) {
+                return Text('Error al cargar créditos: ${snapshot.error}');
+              }
+
+              final creditos = snapshot.data!;
+              final pendientes = creditos.where((credito) {
+                return (credito['saldo_pendiente'] as num).toDouble() > 0.01;
+              }).toList();
+
+              final saldo = pendientes.fold<double>(
+                0,
+                (total, credito) =>
+                    total + (credito['saldo_pendiente'] as num).toDouble(),
+              );
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DarkAmount(label: 'Total por cobrar', amount: money(saldo)),
+                  const SectionTitle('Créditos registrados'),
+                  if (creditos.isEmpty)
+                    const Text('Este cliente no tiene créditos registrados.')
+                  else
+                    for (final credito in creditos)
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                'Crédito #${credito['cred_id']}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              InfoRow(
+                                'Fecha',
+                                '${credito['cred_fecha_inicio']}',
+                              ),
+                              InfoRow(
+                                'Vencimiento',
+                                '${credito['cred_fecha_vencimiento']}',
+                              ),
+                              InfoRow('Plazo', '${credito['cred_plazo']}'),
+                              InfoRow(
+                                'Monto original',
+                                money(
+                                  (credito['cred_monto_total'] as num)
+                                      .toDouble(),
+                                ),
+                              ),
+                              InfoRow(
+                                'Abonado',
+                                money(
+                                  (credito['total_abonado'] as num).toDouble(),
+                                ),
+                              ),
+                              InfoRow(
+                                'Pendiente',
+                                money(
+                                  (credito['saldo_pendiente'] as num)
+                                      .toDouble(),
+                                ),
+                                bold: true,
+                              ),
+                              const SizedBox(height: 10),
+                              if ((credito['saldo_pendiente'] as num)
+                                      .toDouble() >
+                                  0.01)
+                                FilledButton.icon(
+                                  onPressed: () => _registrarAbono(
+                                    credito['cred_id'] as int,
+                                  ),
+                                  icon: const Icon(Icons.payments_outlined),
+                                  label: const Text('Registrar abono'),
+                                )
+                              else
+                                const Text(
+                                  'Crédito liquidado',
+                                  textAlign: TextAlign.center,
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String money(num value) => '\$${value.toStringAsFixed(2)}';
